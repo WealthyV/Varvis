@@ -60,7 +60,7 @@ Linux (Hyprland) and Windows come from Open Skydive and are experimental: [docs/
 
 - With a hosted service your voice and pictures of your screen go to that service. In full duplex the microphone stays on until you turn it off, and the screen is sent while you talk or it works.
 - With a local model everything stays on your computer.
-- Settings and text transcripts are kept on your Mac. Recordings and screenshots are not saved.
+- Kept on your Mac: settings, text transcripts, and logs of the terminal commands it ran and how long its steps took. Your voice and the pictures of your screen are not written to disk.
 - What it checks before risky steps is a safety net, not a guarantee. It judges a button partly by its words, in English, Chinese and Japanese.
 
 ## Languages

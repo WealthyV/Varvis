@@ -62,11 +62,6 @@ pub fn bounds() -> Option<(f64, f64, f64, f64)> {
     (w > 0.0 && h > 0.0).then_some((x, y, w, h))
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn bounds() -> Option<(f64, f64, f64, f64)> {
-    None
-}
-
 /// Back to the main display.
 pub fn reset() {
     set(None);
