@@ -1,7 +1,7 @@
 //! Mouse and keyboard control.
 //!
 //! Movement is animated with an ease-in-out curve at the configured speed so
-//! you can follow what Open Skydive is doing; every intermediate step checks for
+//! you can follow what Varvis is doing; every intermediate step checks for
 //! a stop or a takeover, so it yields to you within one frame.
 
 use crate::config::MouseSpeed;
@@ -73,11 +73,11 @@ impl Controller {
     }
 
     /// On Linux Wayland, prefer the uinput virtual device (enigo cannot drive
-    /// native Wayland windows there); `OPEN_SKYDIVE_INPUT=enigo` forces enigo.
+    /// native Wayland windows there); `VARVIS_INPUT=enigo` forces enigo.
     #[cfg(target_os = "linux")]
     fn make_backend() -> Result<Backend> {
         let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
-        let force_enigo = std::env::var("OPEN_SKYDIVE_INPUT").is_ok_and(|v| v == "enigo");
+        let force_enigo = std::env::var("VARVIS_INPUT").is_ok_and(|v| v == "enigo");
         if !wayland.is_empty() && !force_enigo {
             match linux::shared() {
                 Ok(dev) => {
@@ -107,7 +107,11 @@ impl Controller {
     }
 
     /// Main display size in points (the coordinate space of all actions).
+    /// The size of the display that is worked on.
     pub fn screen_size(&self) -> (i32, i32) {
+        if let Some(size) = crate::screens::other_size() {
+            return size;
+        }
         if let Some((size, at)) = self.screen.get()
             && at.elapsed() < Duration::from_secs(2)
         {
@@ -146,7 +150,9 @@ impl Controller {
 
     fn clamp(&self, x: i32, y: i32) -> (i32, i32) {
         let (w, h) = self.screen_size();
-        (x.clamp(0, (w - 1).max(0)), y.clamp(0, (h - 1).max(0)))
+        let (ox, oy) = crate::screens::origin();
+        let (ox, oy) = (ox.round() as i32, oy.round() as i32);
+        (x.clamp(ox, ox + (w - 1).max(0)), y.clamp(oy, oy + (h - 1).max(0)))
     }
 
     // Backend dispatch: every direct call into the input backend goes through

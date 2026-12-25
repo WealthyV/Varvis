@@ -1,4 +1,4 @@
-//! `open-skydive --demo`: shows the whole interface without a model, by driving
+//! `varvis --demo`: shows the whole interface without a model, by driving
 //! the shared state through a scripted session (activity feed, thinking,
 //! acting, a review countdown, overlay drawings and captions). Useful for
 //! trying the look and feel and for screenshots.

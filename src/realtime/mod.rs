@@ -5,14 +5,16 @@
 //! answers with spoken audio. Voice activity detection runs on the server,
 //! so the user can talk over the model ([`Output::Interrupted`]).
 //!
-//! Two providers speak this kind of protocol over a WebSocket:
+//! These protocols run over a WebSocket:
 //! * [`gemini`]: Google Gemini Live API (`BidiGenerateContent`).
 //! * [`openai`]: OpenAI Realtime API.
+//! * [`live`]: the GPT Live protocol, on a server of your choice.
 //!
 //! Audio and images only pass through memory on their way to the socket;
 //! nothing is written to disk.
 
 pub mod gemini;
+pub mod live;
 pub mod openai;
 pub mod player;
 
@@ -78,6 +80,8 @@ pub enum Output {
     /// turns (tokens before and after): the request may be gone with them.
     ContextTrimmed { from: u64, to: u64 },
     TurnComplete,
+    /// The server gave up on an answer; the session goes on.
+    AnswerLost,
     Error(String),
     Closed,
 }
@@ -113,6 +117,7 @@ pub fn default_model(provider: RealtimeProvider) -> &'static str {
     match provider {
         RealtimeProvider::Gemini => gemini::DEFAULT_MODEL,
         RealtimeProvider::OpenAi => openai::DEFAULT_MODEL,
+        RealtimeProvider::Live | RealtimeProvider::WealthyV => "the server's own",
     }
 }
 
@@ -127,15 +132,13 @@ pub fn connect(
     let key = cfg.api_key().ok_or_else(|| {
         anyhow!(
             "no API key for the realtime provider (set {} or realtime.api_key_file)",
-            cfg.api_key_env.as_deref().unwrap_or(match cfg.provider {
-                RealtimeProvider::Gemini => "GEMINI_API_KEY",
-                RealtimeProvider::OpenAi => "OPENAI_API_KEY",
-            })
+            cfg.api_key_env.as_deref().unwrap_or(cfg.provider.key_env())
         )
     })?;
     let proto: Box<dyn Protocol> = match cfg.provider {
         RealtimeProvider::Gemini => Box::new(gemini::Gemini::new(cfg, key, system, tools)),
         RealtimeProvider::OpenAi => Box::new(openai::OpenAi::new(cfg, key, system, tools)),
+        RealtimeProvider::Live | RealtimeProvider::WealthyV => Box::new(live::Live::new(cfg, key, system, tools)),
     };
     start(proto, cfg.frames_per_second)
 }
@@ -187,6 +190,8 @@ pub(crate) enum Event {
     Reply(String),
     /// The session setup was accepted; input may flow.
     Ready,
+    /// The server is full and keeps our place in line; it says so again.
+    Queued,
     /// The server is about to drop the connection; resume on a new one.
     Reconnect,
 }
@@ -207,6 +212,15 @@ pub(crate) trait Protocol: Send {
     fn encode(&mut self, input: Input) -> Vec<String>;
     /// Decode one server message.
     fn decode(&mut self, text: &str) -> Vec<Event>;
+    /// Typed words go to the model with the last picture sent, so a waiting
+    /// one goes ahead of them.
+    fn screen_before_words(&self) -> bool {
+        false
+    }
+    /// Called every few milliseconds, for what only time can tell.
+    fn idle(&mut self) -> Vec<Event> {
+        Vec::new()
+    }
     /// Whether a dropped connection can be resumed.
     fn can_resume(&self) -> bool {
         false
@@ -292,7 +306,7 @@ fn open(proto: &mut dyn Protocol) -> Result<(Ws, Vec<Output>)> {
     for m in proto.setup() {
         ws.send(Message::text(m)).context("sending session setup")?;
     }
-    let deadline = Instant::now() + SETUP_TIMEOUT;
+    let mut deadline = Instant::now() + SETUP_TIMEOUT;
     let mut early = Vec::new();
     loop {
         if Instant::now() > deadline {
@@ -319,6 +333,7 @@ fn open(proto: &mut dyn Protocol) -> Result<(Ws, Vec<Output>)> {
         for ev in proto.decode(&text) {
             match ev {
                 Event::Ready => ready = true,
+                Event::Queued => deadline = Instant::now() + SETUP_TIMEOUT,
                 Event::Out(Output::Error(e)) => bail!("{} rejected the session: {e}", proto.name()),
                 Event::Out(o) => early.push(o),
                 Event::Reply(r) => ws.send(Message::text(r))?,
@@ -553,7 +568,7 @@ impl Session {
                     };
                     // The screen after an action goes ahead of its result,
                     // so the model judges the step by what it did.
-                    if matches!(other, Input::ToolResult { .. })
+                    if (matches!(other, Input::ToolResult { .. }) || matches!(other, Input::Text(_)) && self.proto.screen_before_words())
                         && let Some(jpeg) = self.pending_frame.take()
                     {
                         self.last_frame = Some(Instant::now());
@@ -582,9 +597,9 @@ impl Session {
             }
         }
 
-        let text = match self.ws.read() {
-            Ok(Message::Text(t)) => t.to_string(),
-            Ok(Message::Binary(b)) => String::from_utf8_lossy(&b).into_owned(),
+        let mut events = match self.ws.read() {
+            Ok(Message::Text(t)) => self.proto.decode(&t),
+            Ok(Message::Binary(b)) => self.proto.decode(&String::from_utf8_lossy(&b)),
             Ok(Message::Close(frame)) => {
                 let why = match frame {
                     Some(f) if f.code != tungstenite::protocol::frame::coding::CloseCode::Normal => {
@@ -598,7 +613,7 @@ impl Session {
             Err(tungstenite::Error::Io(e))
                 if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
             {
-                return Ok(Flow::Continue);
+                Vec::new()
             }
             Err(tungstenite::Error::ConnectionClosed) | Err(tungstenite::Error::AlreadyClosed) => {
                 return Err(StepError::Closed(String::new()));
@@ -606,7 +621,8 @@ impl Session {
             Err(e) => return Err(StepError::Failed(format!("{}: {e}", self.proto.name()))),
         };
         let mut resume = false;
-        for ev in self.proto.decode(&text) {
+        events.extend(self.proto.idle());
+        for ev in events {
             match ev {
                 Event::Out(o) => {
                     if self.out.send(o).is_err() {
@@ -617,7 +633,7 @@ impl Session {
                     }
                 }
                 Event::Reply(r) => self.send(r)?,
-                Event::Ready => {}
+                Event::Ready | Event::Queued => {}
                 Event::Reconnect => resume = true,
             }
         }
@@ -816,6 +832,9 @@ mod tests {
     }
 
     impl Protocol for Echo {
+        fn screen_before_words(&self) -> bool {
+            true
+        }
         fn name(&self) -> &'static str {
             "echo"
         }
@@ -916,6 +935,10 @@ mod tests {
         };
         wait("echo text hi");
         wait("echo frame 2");
+        // Words typed at a screen come after that screen, slot or not.
+        tx.send(Input::Frame(vec![1, 2, 3])).unwrap();
+        tx.send(Input::Text("this".into())).unwrap();
+        wait("echo text this");
         tx.send(Input::Close).unwrap();
         loop {
             if rx.recv_timeout(Duration::from_secs(5)).expect("closed") == Output::Closed {
@@ -926,7 +949,7 @@ mod tests {
         assert_eq!(got[0], "audio 1600");
         assert_eq!(got[1], "text hi");
         assert_eq!(got[2], "frame 2");
-        assert_eq!(got.len(), 3);
+        assert_eq!(got[3..], ["frame 3", "text this"]);
     }
 
     /// Accept one connection, answer the setup, then run `then`.
@@ -1005,7 +1028,7 @@ mod tests {
     }
 
     /// Talks to the real Gemini Live API with the key in
-    /// `~/.config/open-skydive/gemini.key` and the app's full tool list.
+    /// `~/.config/varvis/gemini.key` and the app's full tool list.
     /// Run with `cargo test --release live_gemini -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -1013,7 +1036,7 @@ mod tests {
         let cfg = RealtimeConfig {
             enabled: true,
             provider: RealtimeProvider::Gemini,
-            api_key_file: Some("~/.config/open-skydive/gemini.key".into()),
+            api_key_file: Some("~/.config/varvis/gemini.key".into()),
             ..Default::default()
         };
         let cfg = RealtimeConfig { language: Some("en-US".into()), ..cfg };
@@ -1046,6 +1069,87 @@ mod tests {
         assert!(samples > 0);
     }
 
+    /// Speaks a recording to the configured model at the pace of a microphone,
+    /// with quiet after it, and prints what comes back and when. Runs nothing.
+    /// `PROBE_SPEECH=a.wav` (16-bit mono; `|` between several, `PROBE_GAP` seconds apart, 8 if unset)
+    /// `cargo test --release speech_probe -- --ignored --nocapture`
+    #[test]
+    #[ignore = "talks to the live model; needs the realtime key"]
+    fn speech_probe() {
+        let cfg = crate::config::Config::load().expect("config");
+        let (mut system, specs) = crate::agent::duplex::setup(&cfg, (1470, 956));
+        // Without the list of apps, to see what it does.
+        if std::env::var("PROBE_NO_APPS").is_ok() {
+            system = system.split("\n\n").filter(|p| !p.starts_with("Apps on this")).collect::<Vec<_>>().join("\n\n");
+        }
+        println!("{}", system.split("\n\n").find(|p| p.starts_with("Apps on this")).unwrap_or("no list of apps"));
+        let (tx, rx) = connect(&cfg.realtime, &system, &specs).expect("connect");
+        let started = Instant::now();
+        let at = move || started.elapsed().as_secs_f32();
+        let gap = std::env::var("PROBE_GAP").ok().and_then(|g| g.parse().ok()).unwrap_or(8.0f32);
+        let files = std::env::var("PROBE_SPEECH").expect("PROBE_SPEECH");
+        let mut audio: Vec<f32> = vec![0.0; 48_000 / 2];
+        for f in files.split('|') {
+            let raw = std::fs::read(f).unwrap();
+            let data = raw.windows(4).position(|w| w == b"data").expect("a WAV file") + 8;
+            println!("{:>6.2} speech starts", audio.len() as f32 / 48_000.0);
+            audio.extend(raw[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0));
+            println!("{:>6.2} speech ends", audio.len() as f32 / 48_000.0);
+            audio.extend(std::iter::repeat_n(0.0, (48_000.0 * gap) as usize));
+        }
+        audio.extend(std::iter::repeat_n(0.0, 48_000 * 6));
+        let mic = tx.clone();
+        let feeder = std::thread::spawn(move || {
+            for (i, c) in audio.chunks(2_400).enumerate() {
+                let due = Duration::from_millis(50 * i as u64);
+                std::thread::sleep(due.saturating_sub(started.elapsed()));
+                let _ = mic.send(Input::Audio(c.to_vec(), 48_000));
+            }
+        });
+        let (mut heard, mut speaking) = (String::new(), false);
+        // Sound received per second of the call: how much, and how loud.
+        let mut said: Vec<i16> = Vec::new();
+        let mut sound: std::collections::BTreeMap<u32, (usize, f32)> = Default::default();
+        while !feeder.is_finished() {
+            let got = rx.recv_timeout(Duration::from_millis(500));
+            if let Ok(Output::Audio(pcm, rate)) = &got {
+                said.extend(pcm);
+                let s = sound.entry(at() as u32).or_default();
+                s.0 += pcm.len() * 1000 / *rate as usize;
+                s.1 = pcm.iter().map(|v| (*v as f32 / 32768.0).abs()).fold(s.1, f32::max);
+            }
+            match got {
+                Ok(Output::UserTranscript { text, done }) => {
+                    heard.push_str(&text);
+                    println!("{:>6.2} heard {text:?} done={done}", at());
+                }
+                Ok(Output::Audio(..)) if speaking => {}
+                Ok(Output::Audio(..)) => {
+                    speaking = true;
+                    println!("{:>6.2} first sound", at());
+                }
+                Ok(Output::ToolCall(c)) => {
+                    println!("{:>6.2} call {} {}", at(), c.name, c.args);
+                    let _ = tx.send(Input::ToolResult { call_id: c.id, name: c.name, output: "ok; it is in front".into() });
+                }
+                Ok(o) => {
+                    speaking = false;
+                    println!("{:>6.2} {o:?}", at());
+                }
+                Err(_) => speaking = false,
+            }
+        }
+        let _ = tx.send(Input::Close);
+        // `PROBE_SAVE=voice.pcm`: the model's voice, 16-bit mono at its rate.
+        if let Ok(to) = std::env::var("PROBE_SAVE") {
+            std::fs::write(to, said.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+        }
+        for (sec, (ms, peak)) in sound {
+            println!("{sec:>4} s: {ms} ms of sound, peak {peak:.3}");
+        }
+        assert!(!heard.is_empty(), "the model heard nothing");
+    }
+
     /// Echo check: the model's voice plays through the speakers while the
     /// microphone streams to the model, as in a real live call. Reports
     /// whether the model cut itself off. Makes sound.
@@ -1057,7 +1161,7 @@ mod tests {
         let cfg = RealtimeConfig {
             enabled: true,
             provider: RealtimeProvider::Gemini,
-            api_key_file: Some("~/.config/open-skydive/gemini.key".into()),
+            api_key_file: Some("~/.config/varvis/gemini.key".into()),
             ..Default::default()
         };
         let (tx, rx) = connect(&cfg, "You are a test assistant.", &[]).expect("connect");
@@ -1122,7 +1226,7 @@ mod tests {
         let cfg = RealtimeConfig {
             enabled: true,
             provider: RealtimeProvider::Gemini,
-            api_key_file: Some("~/.config/open-skydive/gemini.key".into()),
+            api_key_file: Some("~/.config/varvis/gemini.key".into()),
             ..Default::default()
         };
         let (tx, rx) = connect(&cfg, "You control the user's Mac with the tools.", &crate::tools::specs()).expect("connect");

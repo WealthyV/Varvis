@@ -6,10 +6,10 @@
 //! [`grab`] runs it and [`parse_ppm`] turns its binary PPM (P6, 8-bit RGB)
 //! into an RGBA image.
 //!
-//! The blanking of Open Skydive's own windows is Hyprland-only; everywhere
+//! The blanking of Varvis's own windows is Hyprland-only; everywhere
 //! else the capture excludes them itself (`excludes_own_windows` in
 //! [`crate::capture`]). [`own_windows`] finds our windows by this process's
-//! pid — all of open-skydive's windows are viewports of one process, so a
+//! pid — all of varvis's windows are viewports of one process, so a
 //! second instance's windows are not blanked — and [`blank_rects`] paints
 //! them over, except the full-screen overlay, which would blank the whole
 //! frame.
@@ -499,7 +499,7 @@ fn own_window_rects(
     out
 }
 
-/// Paint each rect of `img` a flat dark grey, so Open Skydive's own windows
+/// Paint each rect of `img` a flat dark grey, so Varvis's own windows
 /// do not show up in the frames the model sees. A rect is (x, y, w, h) in
 /// image pixels and may hang off any edge; the part inside the image is
 /// filled.
@@ -580,7 +580,7 @@ fn workspaces(monitors_json: &str, name: &str) -> Option<(i64, i64)> {
 /// The rects of this process's own windows on the target monitor `target`
 /// (relative to it, clipped to it), with the monitor's logical rect.
 ///
-/// Our windows are found by this process's pid: all of open-skydive's
+/// Our windows are found by this process's pid: all of varvis's
 /// windows are viewports of one process (the bar is the main viewport, the
 /// chat window and the overlay deferred ones), so a second instance's
 /// windows have another pid and are not blanked.
@@ -695,12 +695,12 @@ mod tests {
     /// another app's window, one of ours on another workspace, and one of
     /// ours hidden.
     const CLIENTS_JSON: &str = r#"[
-      {"pid":4242,"title":"Open Skydive Bar","at":[2600,40],"size":[800,60],"mapped":true,"hidden":false,"workspace":{"id":2,"name":"2"}},
-      {"pid":4242,"title":"Open Skydive","at":[5300.5,100.5],"size":[399.2,199.7],"mapped":true,"hidden":false,"workspace":{"id":2,"name":"2"}},
-      {"pid":4242,"title":"Open Skydive Overlay","at":[0,0],"size":[2880,1620],"mapped":true,"hidden":false,"workspace":{"id":2,"name":"2"}},
+      {"pid":4242,"title":"Varvis Bar","at":[2600,40],"size":[800,60],"mapped":true,"hidden":false,"workspace":{"id":2,"name":"2"}},
+      {"pid":4242,"title":"Varvis","at":[5300.5,100.5],"size":[399.2,199.7],"mapped":true,"hidden":false,"workspace":{"id":2,"name":"2"}},
+      {"pid":4242,"title":"Varvis Overlay","at":[0,0],"size":[2880,1620],"mapped":true,"hidden":false,"workspace":{"id":2,"name":"2"}},
       {"pid":999,"title":"Firefox","at":[2700,300],"size":[600,400],"mapped":true,"hidden":false,"workspace":{"id":2,"name":"2"}},
-      {"pid":4242,"title":"Open Skydive","at":[2600,800],"size":[400,300],"mapped":true,"hidden":false,"workspace":{"id":7,"name":"7"}},
-      {"pid":4242,"title":"Open Skydive Bar","at":[3000,900],"size":[400,300],"mapped":true,"hidden":true,"workspace":{"id":2,"name":"2"}}
+      {"pid":4242,"title":"Varvis","at":[2600,800],"size":[400,300],"mapped":true,"hidden":false,"workspace":{"id":7,"name":"7"}},
+      {"pid":4242,"title":"Varvis Bar","at":[3000,900],"size":[400,300],"mapped":true,"hidden":true,"workspace":{"id":2,"name":"2"}}
     ]"#;
 
     /// The monitor of the sample: DP-6's place in the two-monitor layout of
@@ -740,8 +740,8 @@ mod tests {
         // so it counts on another workspace too — but only where it
         // intersects the monitor: the one at (0, 0) is left of it.
         let json = r#"[
-          {"pid":4242,"title":"Open Skydive Bar","at":[2600,40],"size":[800,60],"mapped":true,"pinned":true,"workspace":{"id":7}},
-          {"pid":4242,"title":"Open Skydive","at":[0,0],"size":[100,100],"mapped":true,"pinned":true,"workspace":{"id":7}}
+          {"pid":4242,"title":"Varvis Bar","at":[2600,40],"size":[800,60],"mapped":true,"pinned":true,"workspace":{"id":7}},
+          {"pid":4242,"title":"Varvis","at":[0,0],"size":[100,100],"mapped":true,"pinned":true,"workspace":{"id":7}}
         ]"#;
         assert_eq!(
             own_window_rects(json, 4242, sample_monitor(), 2, 0),
@@ -752,7 +752,7 @@ mod tests {
     #[test]
     fn own_window_rects_include_a_window_on_the_open_special_workspace() {
         let json = r#"[
-          {"pid":4242,"title":"Open Skydive","at":[2700,200],"size":[300,200],"mapped":true,"workspace":{"id":5}}
+          {"pid":4242,"title":"Varvis","at":[2700,200],"size":[300,200],"mapped":true,"workspace":{"id":5}}
         ]"#;
         // The special workspace is open (id 5): the window counts.
         assert_eq!(
@@ -766,8 +766,8 @@ mod tests {
     #[test]
     fn own_window_rects_under_a_fullscreen_app_keep_only_pinned_ones() {
         let json = r#"[
-          {"pid":4242,"title":"Open Skydive Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{"id":2}},
-          {"pid":4242,"title":"Open Skydive Bar","at":[3000,900],"size":[400,300],"mapped":true,"pinned":true,"workspace":{"id":7}},
+          {"pid":4242,"title":"Varvis Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{"id":2}},
+          {"pid":4242,"title":"Varvis Bar","at":[3000,900],"size":[400,300],"mapped":true,"pinned":true,"workspace":{"id":7}},
           {"pid":999,"title":"Firefox","at":[2560,0],"size":[2880,1620],"mapped":true,"fullscreen":2,"workspace":{"id":2}}
         ]"#;
         // No special workspace open and another app fullscreen on the active
@@ -794,8 +794,8 @@ mod tests {
         let json = |mode: &str| {
             format!(
                 r#"[
-                  {{"pid":4242,"title":"Open Skydive Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{{"id":2}}}},
-                  {{"pid":4242,"title":"Open Skydive Bar","at":[3000,900],"size":[400,300],"mapped":true,"pinned":true,"workspace":{{"id":7}}}},
+                  {{"pid":4242,"title":"Varvis Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{{"id":2}}}},
+                  {{"pid":4242,"title":"Varvis Bar","at":[3000,900],"size":[400,300],"mapped":true,"pinned":true,"workspace":{{"id":7}}}},
                   {{"pid":999,"title":"Firefox","at":[2560,0],"size":[2880,1620],"mapped":true,"fullscreen":{mode},"workspace":{{"id":2}}}}
                 ]"#
             )
@@ -821,7 +821,7 @@ mod tests {
         // Hyprland before 0.42 reports `fullscreen` as a bool: true means
         // fullscreen (mode 2, covers), false means none.
         let covered = r#"[
-          {"pid":4242,"title":"Open Skydive Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{"id":2}},
+          {"pid":4242,"title":"Varvis Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{"id":2}},
           {"pid":999,"title":"Firefox","at":[2560,0],"size":[2880,1620],"mapped":true,"fullscreen":true,"workspace":{"id":2}}
         ]"#;
         assert!(
@@ -829,7 +829,7 @@ mod tests {
             "fullscreen true covers"
         );
         let free = r#"[
-          {"pid":4242,"title":"Open Skydive Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{"id":2}},
+          {"pid":4242,"title":"Varvis Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{"id":2}},
           {"pid":999,"title":"Firefox","at":[2560,0],"size":[2880,1620],"mapped":true,"fullscreen":false,"workspace":{"id":2}}
         ]"#;
         assert_eq!(
@@ -840,7 +840,7 @@ mod tests {
         // Our own window with a bool `fullscreen` parses like any other:
         // it is blanked like the rest.
         let ours = r#"[
-          {"pid":4242,"title":"Open Skydive Bar","at":[2600,40],"size":[800,60],"mapped":true,"fullscreen":true,"workspace":{"id":2}}
+          {"pid":4242,"title":"Varvis Bar","at":[2600,40],"size":[800,60],"mapped":true,"fullscreen":true,"workspace":{"id":2}}
         ]"#;
         assert_eq!(
             own_window_rects(ours, 4242, sample_monitor(), 2, 0),
@@ -854,10 +854,10 @@ mod tests {
         // handled; an entry with a wrong field type is skipped without
         // stopping the others.
         let json = r#"[
-          {"pid":-1,"title":"Open Skydive Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{"id":2}},
+          {"pid":-1,"title":"Varvis Bar","at":[2600,40],"size":[800,60],"mapped":true,"workspace":{"id":2}},
           {"pid":4242,"at":[2600,300],"size":[100,50],"mapped":true,"workspace":{"id":2}},
-          {"pid":4242,"title":"Open Skydive Bar","at":[2600,700],"size":"big","mapped":true,"workspace":{"id":2}},
-          {"pid":4242,"title":"Open Skydive","at":[2600,500],"size":[200,100],"mapped":true,"workspace":{"id":2}}
+          {"pid":4242,"title":"Varvis Bar","at":[2600,700],"size":"big","mapped":true,"workspace":{"id":2}},
+          {"pid":4242,"title":"Varvis","at":[2600,500],"size":[200,100],"mapped":true,"workspace":{"id":2}}
         ]"#;
         assert_eq!(
             own_window_rects(json, 4242, sample_monitor(), 2, 0),

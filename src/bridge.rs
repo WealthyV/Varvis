@@ -1,8 +1,8 @@
-//! Lets other apps on this Mac drive Open Skydive, as freefall's MCP server
-//! does: `open-skydive --mcp` is a stdio MCP server (add it to Claude Code,
+//! Lets other apps on this Mac drive Varvis, as freefall's MCP server
+//! does: `varvis --mcp` is a stdio MCP server (add it to Claude Code,
 //! Cursor…) that talks to the running app over a Unix socket in the data
 //! folder. The app does the work, with its own Screen Recording and
-//! Accessibility permissions. Off unless "Let other apps use Open Skydive"
+//! Accessibility permissions. Off unless "Let other apps use Varvis"
 //! is on in Settings; the socket is readable by this user only.
 //!
 //! Unix only for now: on Windows `start` does nothing and `--mcp` says so,
@@ -25,15 +25,15 @@ pub fn socket_path() -> PathBuf {
 /// The tools the MCP server offers.
 pub fn tools() -> Value {
     json!([
-        {"name": "skydive_run_task", "description": "Ask Open Skydive to do a task on this Mac (it sees the screen and uses mouse and keyboard). Returns at once; poll skydive_status.",
+        {"name": "varvis_run_task", "description": "Ask Varvis to do a task on this Mac (it sees the screen and uses mouse and keyboard). Returns at once; poll varvis_status.",
          "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "description": "The task, as you'd say it"}}, "required": ["text"]}},
-        {"name": "skydive_status", "description": "What Open Skydive is doing now, and its latest feed lines (steps, answers, errors).",
+        {"name": "varvis_status", "description": "What Varvis is doing now, and its latest feed lines (steps, answers, errors).",
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "skydive_stop", "description": "Stop the current task.",
+        {"name": "varvis_stop", "description": "Stop the current task.",
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "skydive_observe", "description": "A screenshot of the main display (JPEG, 1280 wide).",
+        {"name": "varvis_observe", "description": "A screenshot of the main display (JPEG, 1280 wide).",
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "skydive_find", "description": "Where a labelled control is on screen (Accessibility), in screen points.",
+        {"name": "varvis_find", "description": "Where a labelled control is on screen (Accessibility), in screen points.",
          "inputSchema": {"type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"]}}
     ])
 }
@@ -93,18 +93,18 @@ static LAST_TASK: parking_lot::Mutex<Option<std::time::Instant>> = parking_lot::
 /// already running (two agents typing into the same screen).
 fn busy(shared: &Shared, last: Option<std::time::Instant>) -> Option<&'static str> {
     use std::sync::atomic::Ordering::SeqCst;
-    if shared.live.load(SeqCst) {
-        return Some("Open Skydive is in a live call with its user; it takes no tasks from other apps until the call ends");
+    if shared.on_call() {
+        return Some("Varvis is in a live call with its user; it takes no tasks from other apps until the call ends");
     }
     if shared.running.load(SeqCst) || last.is_some_and(|t| t.elapsed() < TASK_GAP) {
-        return Some("Open Skydive is already doing a task; poll skydive_status and try again when working is false");
+        return Some("Varvis is already doing a task; poll varvis_status and try again when working is false");
     }
     None
 }
 
 fn handle(shared: &Shared, agent: &Sender<AgentCmd>, req: &Value) -> Value {
     if !shared.config.read().behavior.allow_other_apps {
-        return json!({"error": "Open Skydive doesn't take requests from other apps. Turn on \"Let other apps use Open Skydive\" in its Settings."});
+        return json!({"error": "Varvis doesn't take requests from other apps. Turn on \"Let other apps use Varvis\" in its Settings."});
     }
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     log::info!("bridge: {op}");
@@ -123,9 +123,9 @@ fn handle(shared: &Shared, agent: &Sender<AgentCmd>, req: &Value) -> Value {
             }
             *last = Some(std::time::Instant::now());
             drop(last);
-            shared.push_feed(crate::shared::FeedKind::System, format!("From another app: {text}"));
+            shared.push_feed(crate::shared::FeedKind::System, crate::i18n::trf("From another app: {}", &[&text]));
             let _ = agent.send(AgentCmd::FromApp(text));
-            json!({"ok": true, "note": "started; poll skydive_status"})
+            json!({"ok": true, "note": "started; poll varvis_status"})
         }
         "status" => {
             let ui = shared.ui.lock();
@@ -185,7 +185,7 @@ fn handle(shared: &Shared, agent: &Sender<AgentCmd>, req: &Value) -> Value {
 
 /// An MCP tool call as a bridge request.
 pub fn request_for(tool: &str, args: &Value) -> Option<Value> {
-    let op = tool.strip_prefix("skydive_")?;
+    let op = tool.strip_prefix("varvis_")?;
     let mut req = json!({"op": if op == "run_task" { "run_task" } else { op }});
     for k in ["text", "target"] {
         if let Some(v) = args.get(k) {
@@ -206,7 +206,7 @@ pub fn content_for(answer: &Value) -> Value {
     json!({"content": content, "isError": is_error})
 }
 
-/// `open-skydive --mcp`: an MCP server on stdin/stdout.
+/// `varvis --mcp`: an MCP server on stdin/stdout.
 #[cfg(unix)]
 pub fn serve_stdio() -> anyhow::Result<()> {
     let stdin = std::io::stdin();
@@ -238,7 +238,7 @@ fn ask_app(req: &Value) -> Value {
         BufReader::new(s).read_line(&mut line)?;
         Ok(serde_json::from_str(&line)?)
     })();
-    r.unwrap_or_else(|e| json!({"error": format!("Open Skydive isn't reachable (is the app running?): {e}")}))
+    r.unwrap_or_else(|e| json!({"error": format!("Varvis isn't reachable (is the app running?): {e}")}))
 }
 
 /// The answer to one MCP message (None for notifications).
@@ -249,7 +249,7 @@ pub fn mcp_reply(msg: &Value, ask: &mut dyn FnMut(&Value) -> Value) -> Option<Va
         "initialize" => json!({
             "protocolVersion": msg.pointer("/params/protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "open-skydive", "version": env!("CARGO_PKG_VERSION")}
+            "serverInfo": {"name": "varvis", "version": env!("CARGO_PKG_VERSION")}
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools()}),
@@ -302,12 +302,12 @@ mod tests {
     fn mcp_handshake_lists_the_tools() {
         let mut never = |_: &Value| -> Value { panic!("no app call expected") };
         let init = mcp_reply(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}), &mut never).unwrap();
-        assert_eq!(init["result"]["serverInfo"]["name"], "open-skydive");
+        assert_eq!(init["result"]["serverInfo"]["name"], "varvis");
         assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
         assert!(mcp_reply(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), &mut never).is_none());
         let list = mcp_reply(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), &mut never).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["skydive_run_task", "skydive_status", "skydive_stop", "skydive_observe", "skydive_find"]);
+        assert_eq!(names, ["varvis_run_task", "varvis_status", "varvis_stop", "varvis_observe", "varvis_find"]);
     }
 
     #[test]
@@ -318,7 +318,7 @@ mod tests {
             json!({"ok": true})
         };
         let r = mcp_reply(
-            &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "skydive_run_task", "arguments": {"text": "open LinkedIn"}}}),
+            &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "varvis_run_task", "arguments": {"text": "open LinkedIn"}}}),
             &mut app,
         )
         .unwrap();

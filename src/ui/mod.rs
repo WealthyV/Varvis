@@ -1,4 +1,4 @@
-//! The Open Skydive window: a floating, always-on-top bar at the bottom of the
+//! The Varvis window: a floating, always-on-top bar at the bottom of the
 //! screen with a card above it for the live activity feed, reviews,
 //! takeover and settings, plus the full-screen overlay. In compact mode
 //! (`behavior.compact`, the default) the window shrinks to a small orb with a
@@ -16,6 +16,7 @@ pub mod overlay;
 pub mod settings;
 pub mod theme;
 
+use crate::i18n::{tr, trf};
 use crate::agent::AgentCmd;
 use crate::capture::LiveFeed;
 use crate::config::{parse_hex_color, to_hex_color, Config, MouseSpeed, SpeedTier};
@@ -36,10 +37,10 @@ use theme::{body, Palette};
 const BAR_W: f32 = 500.0;
 /// Window title of the bar (borderless, so never shown); the macOS tweaks
 /// find the window by it.
-const BAR_TITLE: &str = "Open Skydive Bar";
+const BAR_TITLE: &str = "Varvis Bar";
 /// Window title of the full-screen overlay; screen capture skips it (see
 /// `crate::capture::linux`), the macOS tweaks find it by it.
-pub(crate) const OVERLAY_TITLE: &str = "Open Skydive Overlay";
+pub(crate) const OVERLAY_TITLE: &str = "Varvis Overlay";
 const BAR_H: f32 = 44.0;
 /// Transparent room around the content for the drop shadow.
 const MARGIN: f32 = 22.0;
@@ -84,7 +85,7 @@ pub fn run(
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(BAR_TITLE)
-            .with_app_id("open-skydive")
+            .with_app_id("varvis")
             .with_inner_size(size)
             .with_position(pos)
             .with_decorations(false)
@@ -96,7 +97,7 @@ pub fn run(
         ..Default::default()
     };
     eframe::run_native(
-        "Open Skydive",
+        "Varvis",
         options,
         Box::new(move |cc| Ok(Box::new(App::new(cc, shared, agent, feed, usage, screen, open_chat)))),
     )
@@ -148,6 +149,8 @@ pub struct App {
     expanded: bool,
     settings_open: bool,
     focus_input: bool,
+    /// The microphone was put back as the user had left it.
+    mic_kept: bool,
     screen: Vec2,
     /// Bottom centre of the visible content in screen points: the window
     /// grows up and out from here, and dragging moves it (for the session).
@@ -171,10 +174,10 @@ pub struct App {
     last_warm: Option<Instant>,
     overlay: Arc<parking_lot::Mutex<overlay::OverlayState>>,
     started: Instant,
-    /// `OPEN_SKYDIVE_SNAPSHOT=<dir>`: save PNGs of the bar and overlay after a
+    /// `VARVIS_SNAPSHOT=<dir>`: save PNGs of the bar and overlay after a
     /// moment, then quit (for docs and visual checks).
     snapshot: Option<std::path::PathBuf>,
-    /// `OPEN_SKYDIVE_SNAPSHOT_FRAMES=60,200`: take `bar-<frame>.png` at
+    /// `VARVIS_SNAPSHOT_FRAMES=60,200`: take `bar-<frame>.png` at
     /// these frames instead of one `bar.png` at frame 150.
     snapshot_frames: Option<Vec<u64>>,
     frames: u64,
@@ -204,9 +207,9 @@ impl App {
         *shared.egui_ctx.lock() = Some(cc.egui_ctx.clone());
         shared.ui.lock().usage_hours_this_week = usage.hours_this_week();
         let voice = Voice::new(shared.clone(), agent.clone());
-        // `OPEN_SKYDIVE_SNAPSHOT_VIEW`: settings | bar | menu | listening |
+        // `VARVIS_SNAPSHOT_VIEW`: settings | bar | menu | listening |
         // paused | paused-voice.
-        let view = std::env::var("OPEN_SKYDIVE_SNAPSHOT_VIEW").unwrap_or_default();
+        let view = std::env::var("VARVIS_SNAPSHOT_VIEW").unwrap_or_default();
         if view.starts_with("paused") {
             shared.running.store(true, Ordering::SeqCst);
             shared.voice_paused.store(view == "paused-voice", Ordering::SeqCst);
@@ -225,6 +228,7 @@ impl App {
             feed,
             usage,
             voice,
+            mic_kept: false,
             input: String::new(),
             // The "bar" snapshot view opens like a click on the orb: just the bar.
             expanded: view != "bar",
@@ -243,8 +247,8 @@ impl App {
             last_warm: None,
             overlay: Arc::new(parking_lot::Mutex::new(overlay::OverlayState::default())),
             started: Instant::now(),
-            snapshot: std::env::var_os("OPEN_SKYDIVE_SNAPSHOT").map(std::path::PathBuf::from),
-            snapshot_frames: std::env::var("OPEN_SKYDIVE_SNAPSHOT_FRAMES")
+            snapshot: std::env::var_os("VARVIS_SNAPSHOT").map(std::path::PathBuf::from),
+            snapshot_frames: std::env::var("VARVIS_SNAPSHOT_FRAMES")
                 .ok()
                 .map(|s| s.split(',').filter_map(|f| f.trim().parse().ok()).collect()),
             frames: 0,
@@ -351,6 +355,28 @@ impl App {
         self.send(AgentCmd::Stop);
     }
 
+    /// Full duplex: the microphone is as the user left it, also after a restart.
+    fn keep_microphone(&mut self) {
+        let rt = self.shared.config.read().realtime.clone();
+        if !rt.provider.full_duplex() || self.snapshot.is_some() || self.shared.demo.load(Ordering::SeqCst) {
+            return;
+        }
+        if !std::mem::replace(&mut self.mic_kept, true) {
+            if rt.mic_on && rt.ready() && !self.voice.is_listening() {
+                self.voice.toggle();
+            }
+            return;
+        }
+        let on = self.voice.is_listening();
+        if on != rt.mic_on {
+            let mut cfg = self.shared.config.write();
+            cfg.realtime.mic_on = on;
+            if let Err(e) = cfg.save() {
+                log::warn!("saving config: {e:#}");
+            }
+        }
+    }
+
     fn warm_feed(&mut self) {
         if self.last_warm.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
             self.feed.warm(Duration::from_secs(20));
@@ -439,6 +465,7 @@ impl eframe::App for App {
         if mic_off && self.voice.is_listening() {
             self.voice.stop();
         }
+        self.keep_microphone();
         self.shared.ui.lock().listening = self.voice.is_listening();
 
         let pal = Palette::for_mode(ui.visuals().dark_mode);
@@ -512,7 +539,7 @@ impl eframe::App for App {
                 if self.snapshot_frames.is_some() {
                     let path = dir.join(format!("overlay-{}.png", self.frames));
                     ctx.send_viewport_cmd_to(
-                        ViewportId::from_hash_of("open-skydive-overlay"),
+                        ViewportId::from_hash_of("varvis-overlay"),
                         ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                             save_png(&img, &path)
                         })),
@@ -523,7 +550,7 @@ impl eframe::App for App {
                         "t": self.started.elapsed().as_secs_f32(),
                         "pixels_per_point": ctx.pixels_per_point(),
                         "bar": rect(ctx.input(|i| i.viewport().inner_rect)),
-                        "overlay": rect(ctx.input_for(ViewportId::from_hash_of("open-skydive-overlay"), |i| i.viewport().inner_rect)),
+                        "overlay": rect(ctx.input_for(ViewportId::from_hash_of("varvis-overlay"), |i| i.viewport().inner_rect)),
                     });
                     let log = dir.join("frames.jsonl");
                     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
@@ -534,7 +561,7 @@ impl eframe::App for App {
             if shots.first() == Some(&self.frames) {
                 let path = dir.join("overlay.png");
                 ctx.send_viewport_cmd_to(
-                    ViewportId::from_hash_of("open-skydive-overlay"),
+                    ViewportId::from_hash_of("varvis-overlay"),
                     ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                         save_png(&img, &path)
                     })),
@@ -644,7 +671,7 @@ impl App {
         // Deferred: the overlay repaints on its own schedule, independent
         // of the bar, and only animates while something is on screen.
         ctx.show_viewport_deferred(
-            ViewportId::from_hash_of("open-skydive-overlay"),
+            ViewportId::from_hash_of("varvis-overlay"),
             builder,
             move |ui, _class| {
                 let origin = ui
@@ -701,7 +728,7 @@ impl App {
                     let r = round_button(ui, 28.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                         icons::chat_bubble(p, c, 17.0, pal.muted)
                     })
-                    .on_hover_text("Open chat");
+                    .on_hover_text(tr("Open chat"));
                     if r.clicked() {
                         self.open_chat();
                     }
@@ -710,7 +737,7 @@ impl App {
                     let r = round_button(ui, 28.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                         icons::sliders(p, c, 17.0, pal.muted, pal.surface)
                     })
-                    .on_hover_text("Settings");
+                    .on_hover_text(tr("Settings"));
                     if r.clicked() {
                         self.settings_open = !self.settings_open;
                         self.expanded = true;
@@ -723,7 +750,7 @@ impl App {
                         (Color32::TRANSPARENT, pal.text)
                     };
                     let r = round_button(ui, 30.0, fill, pal.hover, |p, c| icons::mic(p, c, 17.0, glyph))
-                        .on_hover_text(if listening { "Stop listening" } else { "Talk to Open Skydive" });
+                        .on_hover_text(if listening { tr("Stop listening") } else { tr("Talk to Varvis") });
                     if r.clicked() {
                         self.shared.voice_to_chat.store(false, Ordering::SeqCst);
                         self.voice.toggle();
@@ -739,7 +766,7 @@ impl App {
                         let r = round_button(ui, 30.0, pal.primary, pal.primary, |p, c| {
                             icons::stop_square(p, c, 30.0, pal.on_primary)
                         })
-                        .on_hover_text("Stop  (Esc Esc)");
+                        .on_hover_text(tr("Stop  (Esc Esc)"));
                         if r.clicked() {
                             self.stop();
                         }
@@ -748,7 +775,7 @@ impl App {
                         let r = round_button(ui, 30.0, fill, fill, |p, c| {
                             icons::arrow_up(p, c, 16.0, pal.on_primary)
                         })
-                        .on_hover_text(if running { "Send direction" } else { "Start" });
+                        .on_hover_text(if running { tr("Send direction") } else { tr("Start") });
                         if r.clicked() && has_text {
                             self.submit();
                         }
@@ -759,7 +786,7 @@ impl App {
                         let r = round_button(ui, 24.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                             icons::chevron(p, c, 14.0, pal.muted, false)
                         })
-                        .on_hover_text("Minimize  (Esc)");
+                        .on_hover_text(tr("Minimize  (Esc)"));
                         if r.clicked() {
                             self.collapse();
                         }
@@ -782,9 +809,9 @@ impl App {
             }
         }
         let resp = resp.on_hover_text(if compact {
-            "Open Skydive · drag to move, click to shrink back to the orb"
+            tr("Varvis · drag to move, click to shrink back to the orb")
         } else {
-            "Open Skydive · drag to move, click to show or hide activity"
+            tr("Varvis · drag to move, click to show or hide activity")
         });
         let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.15);
         let t = self.time();
@@ -798,11 +825,11 @@ impl App {
     fn input_field(&mut self, ui: &mut Ui, pal: &Palette, width: f32, status: &Status, running: bool) {
         let t = self.time();
         let (hint, shimmer) = match status {
-            Status::Idle | Status::Listening => ("Ask Open Skydive anything".to_string(), false),
-            Status::Thinking => ("Thinking…".to_string(), true),
+            Status::Idle | Status::Listening => (tr("Ask Varvis anything").to_string(), false),
+            Status::Thinking => (tr("Thinking…").to_string(), true),
             Status::Acting(s) => (format!("{s}…"), true),
-            Status::Review(_) => ("Waiting for your review…".to_string(), true),
-            Status::Paused => ("Paused · type to change the task".to_string(), false),
+            Status::Review(_) => (tr("Waiting for your review…").to_string(), true),
+            Status::Paused => (tr("Paused · type to change the task").to_string(), false),
         };
         let hint_color = if shimmer {
             let k = 0.55 + 0.45 * (t * 3.0).sin().abs();
@@ -880,7 +907,7 @@ impl App {
             );
         }
         let text = if transcript.is_empty() {
-            "Listening…".to_string()
+            tr("Listening…").to_string()
         } else {
             let chars: Vec<char> = transcript.chars().collect();
             let tail: String = chars[chars.len().saturating_sub(36)..].iter().collect();
@@ -961,16 +988,14 @@ impl App {
     fn suggestions(&mut self, ui: &mut Ui, pal: &Palette) {
         let hotkey = pretty_hotkey(&self.shared.config.read().behavior.hotkey);
         ui.label(
-            RichText::new(format!(
-                "I can see your screen and use the mouse and keyboard. Move the mouse any time to take over. {hotkey} brings me back."
-            ))
+            RichText::new(trf("I can see your screen and use the mouse and keyboard. Move the mouse any time to take over. {} brings me back.", &[&hotkey]))
             .size(13.0)
             .color(pal.muted),
         );
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for s in SUGGESTIONS {
+            for s in SUGGESTIONS.iter().map(|s| tr(s)) {
                 if pill(ui, pal, s, false).clicked() {
                     self.input = s.to_string();
                     self.focus_input = true;
@@ -981,7 +1006,7 @@ impl App {
 
     fn card_header(&mut self, ui: &mut Ui, pal: &Palette, status: &Status) {
         ui.horizontal(|ui| {
-            let title = if self.settings_open { "Settings" } else { "Open Skydive" };
+            let title = if self.settings_open { tr("Settings") } else { "Varvis" };
             let r = ui.add(
                 egui::Label::new(RichText::new(title).strong().size(13.5).color(pal.text))
                     .selectable(false)
@@ -992,16 +1017,16 @@ impl App {
             }
             let tier = self.shared.config.read().behavior.speed;
             if tier == SpeedTier::Fastest {
-                chip(ui, pal, "Fastest");
+                chip(ui, pal, tr("Fastest"));
             }
             let t = self.time();
             let (state, dot) = match status {
                 Status::Idle => ("", pal.faint),
-                Status::Listening => ("Listening", pal.accent),
-                Status::Thinking => ("Thinking", pal.accent.gamma_multiply(0.55 + 0.45 * (t * 4.0).sin().abs())),
-                Status::Acting(_) => ("Working", pal.accent),
-                Status::Review(_) => ("Needs review", pal.warn),
-                Status::Paused => ("Paused", pal.warn),
+                Status::Listening => (tr("Listening"), pal.accent),
+                Status::Thinking => (tr("Thinking"), pal.accent.gamma_multiply(0.55 + 0.45 * (t * 4.0).sin().abs())),
+                Status::Acting(_) => (tr("Working"), pal.accent),
+                Status::Review(_) => (tr("Needs review"), pal.warn),
+                Status::Paused => (tr("Paused"), pal.warn),
             };
             if !state.is_empty() {
                 let (d, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
@@ -1017,7 +1042,7 @@ impl App {
                 let r = round_button(ui, 26.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                     icons::chevron(p, c, 16.0, pal.muted, false)
                 })
-                .on_hover_text("Hide  (Esc)");
+                .on_hover_text(tr("Hide  (Esc)"));
                 if r.clicked() {
                     self.expanded = false;
                     self.settings_open = false;
@@ -1030,7 +1055,7 @@ impl App {
                     let r = round_button(ui, 26.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                         icons::plus(p, c, 16.0, pal.muted)
                     })
-                    .on_hover_text("New session");
+                    .on_hover_text(tr("New session"));
                     if r.clicked() {
                         if self.shared.running.load(Ordering::SeqCst) {
                             self.stop();
@@ -1050,11 +1075,11 @@ impl App {
             .inner_margin(Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Review before Open Skydive continues").strong().size(13.5));
+                ui.label(RichText::new(tr("Review before Varvis continues")).strong().size(13.5));
                 ui.add(egui::Label::new(RichText::new(&r.reason).size(13.0).color(pal.text)).wrap());
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(format!("{} · Esc Esc to stop", r.hint()))
+                        RichText::new(trf("{} · Esc Esc to stop", &[&(r.hint())]))
                             .size(12.0)
                             .color(pal.muted),
                     );
@@ -1062,7 +1087,7 @@ impl App {
                         if pill(ui, pal, r.go(), true).clicked() {
                             self.send(AgentCmd::ApproveReview);
                         }
-                        if pill(ui, pal, "Cancel", false).clicked() {
+                        if pill(ui, pal, tr("Cancel"), false).clicked() {
                             self.send(AgentCmd::CancelReview);
                         }
                     });
@@ -1078,9 +1103,9 @@ impl App {
     fn paused_banner(&mut self, ui: &mut Ui, pal: &Palette) {
         let info = PauseInfo::read(&self.shared);
         let hint = if info.by_voice {
-            "You asked to wait. Say \u{201c}continue\u{201d}, type to change the task, or resume."
+            tr("You asked to wait. Say \u{201c}continue\u{201d}, type to change the task, or resume.")
         } else {
-            "You moved the mouse. Type to change the task, or resume."
+            tr("You moved the mouse. Type to change the task, or resume.")
         };
         Frame::NONE
             .fill(pal.accent_soft)
@@ -1091,14 +1116,14 @@ impl App {
                 ui.horizontal(|ui| {
                     pause_badge(ui, pal);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Paused").strong().size(13.5));
+                        ui.label(RichText::new(tr("Paused")).strong().size(13.5));
                         ui.label(RichText::new(hint).size(12.5).color(pal.muted));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if pill(ui, pal, "Resume", true).clicked() {
+                        if pill(ui, pal, tr("Resume"), true).clicked() {
                             self.send(AgentCmd::Resume);
                         }
-                        if pill(ui, pal, "Stop", false).clicked() {
+                        if pill(ui, pal, tr("Stop"), false).clicked() {
                             self.stop();
                         }
                     });
@@ -1165,43 +1190,43 @@ impl App {
             });
         };
 
-        section(ui, pal, "Behavior");
-        row(ui, "Mouse speed", &mut |ui| {
+        section(ui, pal, tr("Behavior"));
+        row(ui, tr("Mouse speed"), &mut |ui| {
             let opts: Vec<(MouseSpeed, &str, &str)> = MouseSpeed::ALL.iter().map(|s| (*s, s.label(), "")).collect();
             segmented(ui, pal, &mut cfg.behavior.mouse_speed, &opts);
         });
-        row(ui, "Speed", &mut |ui| {
+        row(ui, tr("Speed"), &mut |ui| {
             segmented(
                 ui,
                 pal,
                 &mut cfg.behavior.speed,
                 &[
-                    (SpeedTier::Default, "Default", "Full-detail frames and the main model"),
+                    (SpeedTier::Default, tr("Default"), tr("Full-detail frames and the main model")),
                     (
                         SpeedTier::Fastest,
-                        "Fastest",
-                        "Smaller frames, one frame per turn, quicker settling, and the [fastest_model] if set",
+                        tr("Fastest"),
+                        tr("Smaller frames, one frame per turn, quicker settling, and the [fastest_model] if set"),
                     ),
                 ],
             );
         });
-        row(ui, "Review pause", &mut |ui| {
+        row(ui, tr("Review pause"), &mut |ui| {
             ui.add(egui::Slider::new(&mut cfg.behavior.review_seconds, 0.0..=10.0).suffix(" s"))
-                .on_hover_text("How long to wait before a sensitive action (sending, deleting, paying). 0 turns it off.");
+                .on_hover_text(tr("How long to wait before a sensitive action (sending, deleting, paying). 0 turns it off."));
         });
 
-        section(ui, pal, "Voice");
+        section(ui, pal, tr("Voice"));
         row(ui, "", &mut |ui| {
-            ui.checkbox(&mut cfg.voice.early_start, "Start while I'm still talking");
-            ui.checkbox(&mut cfg.voice.speak_replies, "Read replies aloud");
+            ui.checkbox(&mut cfg.voice.early_start, tr("Start while I'm still talking"));
+            ui.checkbox(&mut cfg.voice.speak_replies, tr("Read replies aloud"));
         });
 
-        section(ui, pal, "Overlay");
-        row(ui, "Colors", &mut |ui| {
+        section(ui, pal, tr("Overlay"));
+        row(ui, tr("Colors"), &mut |ui| {
             for (name, field) in [
-                ("Background", &mut cfg.overlay.background),
-                ("Text", &mut cfg.overlay.text),
-                ("Accent", &mut cfg.overlay.accent),
+                (tr("Background"), &mut cfg.overlay.background),
+                (tr("Text"), &mut cfg.overlay.text),
+                (tr("Accent"), &mut cfg.overlay.accent),
             ] {
                 let c = parse_hex_color(field).unwrap_or([0, 0, 0, 255]);
                 let mut col = Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]);
@@ -1215,19 +1240,19 @@ impl App {
             }
         });
 
-        section(ui, pal, "Model & usage");
+        section(ui, pal, tr("Model & usage"));
         let m = cfg.active_model().clone();
         let eyes = cfg.eyes.as_ref().filter(|_| !m.vision).map(|e| e.name.clone());
-        row(ui, "Model", &mut |ui| {
-            let mut s = format!("{} · {}", m.name, host_of(&m.base_url));
+        row(ui, tr("Model"), &mut |ui| {
+            let mut s = model_line(&cfg);
             if let Some(e) = &eyes {
-                s.push_str(&format!(" · eyes: {e}"));
+                s.push_str(&trf(" · eyes: {}", &[&e]));
             }
             ui.add(egui::Label::new(RichText::new(s).size(12.5).color(pal.text)).truncate());
         });
         let hours = self.usage.hours_this_week();
         let limit = cfg.usage.weekly_limit_hours;
-        row(ui, "This week", &mut |ui| {
+        row(ui, tr("This week"), &mut |ui| {
             if limit > 0.0 {
                 let frac = (hours / limit).clamp(0.0, 1.0);
                 let (bar, _) = ui.allocate_exact_size(vec2(120.0, 6.0), Sense::hover());
@@ -1235,16 +1260,16 @@ impl App {
                 let mut done = bar;
                 done.set_width(bar.width() * frac);
                 ui.painter().rect_filled(done, 3.0, if frac > 0.9 { pal.warn } else { pal.accent });
-                ui.label(RichText::new(format!("{hours:.1} of {limit:.0} h")).size(12.5));
+                ui.label(RichText::new(trf("{} of {} h", &[&format!("{:.1}", hours), &format!("{:.0}", limit)])).size(12.5));
             } else {
-                ui.label(RichText::new(format!("{hours:.1} h active")).size(12.5));
+                ui.label(RichText::new(trf("{} h active", &[&format!("{:.1}", hours)])).size(12.5));
             }
         });
         let hotkey = pretty_hotkey(&cfg.behavior.hotkey);
-        row(ui, "Shortcuts", &mut |ui| {
+        row(ui, tr("Shortcuts"), &mut |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                for (k, what) in [(hotkey.as_str(), "open / stop"), ("Esc Esc", "stop"), ("↑", "last message")] {
+                for (k, what) in [(hotkey.as_str(), tr("open / stop")), ("Esc Esc", "stop"), ("↑", tr("last message"))] {
                     keycap(ui, pal, k);
                     ui.label(RichText::new(what).size(12.0).color(pal.muted));
                     ui.add_space(6.0);
@@ -1254,10 +1279,10 @@ impl App {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.add_space(label_w + 8.0);
-            if pill(ui, pal, "Edit config file", false).clicked() {
+            if pill(ui, pal, tr("Edit config file"), false).clicked() {
                 open_path(&Config::path());
             }
-            if pill(ui, pal, "Transcripts", false).clicked() {
+            if pill(ui, pal, tr("Transcripts"), false).clicked() {
                 open_path(&Config::data_dir().join("transcripts"));
             }
         });
@@ -1328,9 +1353,9 @@ impl PauseInfo {
     /// The reason, for a "Paused · …" line.
     pub fn why(&self) -> &'static str {
         if self.by_voice {
-            "you asked to wait"
+            tr("you asked to wait")
         } else {
-            "you moved the mouse"
+            tr("you moved the mouse")
         }
     }
 }
@@ -1378,7 +1403,7 @@ fn notice(ui: &mut Ui, pal: &Palette, text: &str) -> bool {
                 closed = round_button(ui, 20.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                     icons::close(p, c, 16.0, pal.muted)
                 })
-                .on_hover_text("Dismiss")
+                .on_hover_text(tr("Dismiss"))
                 .clicked();
                 ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
                     ui.add(egui::Label::new(RichText::new(text).size(12.5).color(pal.text)).wrap());
@@ -1471,12 +1496,7 @@ fn steps(ui: &mut Ui, pal: &Palette, items: &[crate::shared::FeedItem], live: bo
     let mut open = !foldable || ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     if foldable {
         let actions = items.iter().filter(|i| i.kind == FeedKind::Action).count();
-        let summary = format!(
-            "{} step{} · {}",
-            actions.max(1),
-            if actions == 1 { "" } else { "s" },
-            items.last().map(|i| i.text.trim()).unwrap_or_default()
-        );
+        let summary = trf("{} step{} · {}", &[&(actions.max(1)), &(if actions == 1 { "" } else { "s" }), &(items.last().map(|i| i.text.trim()).unwrap_or_default())]);
         let r = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -1498,7 +1518,7 @@ fn steps(ui: &mut Ui, pal: &Palette, items: &[crate::shared::FeedItem], live: bo
             .response
             .interact(Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(if open { "Hide steps" } else { "Show steps" });
+            .on_hover_text(if open { tr("Hide steps") } else { tr("Show steps") });
         if r.clicked() {
             open = !open;
             ui.data_mut(|d| d.insert_temp(id, open));
@@ -1587,7 +1607,7 @@ fn feed_item(ui: &mut Ui, pal: &Palette, it: &crate::shared::FeedItem, can_retry
                             );
                         });
                         if can_retry {
-                            retry = pill(ui, pal, "Try again", false).clicked();
+                            retry = pill(ui, pal, tr("Try again"), false).clicked();
                         }
                     });
                 });
@@ -1625,6 +1645,20 @@ fn save_png(img: &egui::ColorImage, path: &std::path::Path) {
     }
 }
 
+/// The model that answers, and where it runs.
+fn model_line(cfg: &Config) -> String {
+    let rt = &cfg.realtime;
+    if rt.full_duplex() {
+        let name = chat::short_model(rt.model.as_deref().unwrap_or(crate::realtime::default_model(rt.provider)));
+        return match rt.endpoint.as_deref() {
+            Some(url) => format!("{name} · {}", host_of(url)),
+            _ => name.to_string(),
+        };
+    }
+    let m = cfg.active_model();
+    format!("{} · {}", chat::short_model(&m.name), host_of(&m.base_url))
+}
+
 fn host_of(url: &str) -> String {
     url.split("://")
         .nth(1)
@@ -1643,7 +1677,7 @@ fn pretty_hotkey(s: &str) -> String {
             "shift" if mac => "⇧".to_string(),
             "alt" | "option" | "opt" if mac => "⌥".to_string(),
             "ctrl" | "control" if mac => "⌃".to_string(),
-            "space" => "Space".to_string(),
+            "space" => tr("Space").to_string(),
             other => {
                 let mut c = other.chars();
                 c.next()

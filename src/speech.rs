@@ -86,7 +86,7 @@ pub fn take_notice() -> Option<String> {
 fn report_failure(e: &str) {
     log::warn!("text-to-speech: {e}");
     if !REPORTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        *NOTICE.lock() = Some(format!("The speech server failed, so the system voice is reading replies: {e}"));
+        *NOTICE.lock() = Some(crate::i18n::trf("The speech server failed, so the system voice is reading replies: {}", &[&e]));
     }
 }
 
@@ -170,6 +170,19 @@ pub fn set_live_playing(on: bool) {
     if on {
         *LIVE_HEARD.lock() = Some(Instant::now());
     }
+}
+
+/// The live call's microphone doesn't hear the model's voice (the system
+/// takes it out), so what it hears goes to the model all the time, straight
+/// from the voice unit.
+static ECHO_FREE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_echo_free(on: bool) {
+    ECHO_FREE.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn echo_free() -> bool {
+    ECHO_FREE.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// The live model's voice is playing, or stopped so recently that the
@@ -332,7 +345,7 @@ fn synthesize(api: &ApiTts, voice: Option<&str>, text: &str) -> anyhow::Result<P
     }
     let bytes = resp.bytes()?;
     let path = std::env::temp_dir().join(format!(
-        "open-skydive-tts-{}-{}.{format}",
+        "varvis-tts-{}-{}.{format}",
         std::process::id(),
         N.fetch_add(1, Ordering::SeqCst)
     ));

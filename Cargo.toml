@@ -1,10 +1,10 @@
 [package]
-name = "open-skydive"
+name = "varvis"
 version = "0.1.0"
 edition = "2024"
 description = "Open-source, real-time computer-use agent: turns words into actions on your desktop, with any model."
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/Rikinshah787/open-skydive"
+repository = "https://github.com/WealthyV/Varvis"
 readme = "README.md"
 keywords = ["agent", "computer-use", "automation", "llm", "desktop"]
 categories = ["gui", "accessibility"]
@@ -43,8 +43,10 @@ block2 = "0.6"
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognizer", "SFSpeechRecognitionRequest", "SFSpeechRecognitionTask", "SFSpeechRecognitionResult", "SFTranscription", "SFSpeechRecognitionTaskHint"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSGeometry", "NSBundle", "NSDictionary", "NSError", "NSOperation"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSScreen", "NSGraphics", "NSWorkspace", "NSRunningApplication"] }
+coreaudio-rs = "0.14.2"
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "AudioUnitProperties"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSURL", "NSLocale", "NSFileManager", "NSArray", "NSString", "NSGeometry", "NSBundle", "NSDictionary", "NSError", "NSOperation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSWindow", "NSScreen", "NSGraphics", "NSWorkspace", "NSRunningApplication"] }
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "SCStream", "SCShareableContent", "SCError"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMSampleBuffer", "CMBlockBuffer", "CMTime"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }

@@ -70,44 +70,44 @@ impl Action {
         match self {
             Action::Click { button, clicks, target, .. } => {
                 let verb = match (button.as_str(), clicks) {
-                    ("right", _) => "Right-clicking",
-                    (_, 2) => "Double-clicking",
-                    (_, 3) => "Triple-clicking",
-                    _ => "Clicking",
+                    ("right", _) => crate::i18n::tr("Right-clicking"),
+                    (_, 2) => crate::i18n::tr("Double-clicking"),
+                    (_, 3) => crate::i18n::tr("Triple-clicking"),
+                    _ => crate::i18n::tr("Clicking"),
                 };
                 match target {
-                    Some(t) => format!("{verb} \u{201c}{}\u{201d}", ellipsize(t, 40)),
+                    Some(t) => crate::i18n::trf("{} \u{201c}{}\u{201d}", &[&verb, &(ellipsize(t, 40))]),
                     None => verb.into(),
                 }
             }
-            Action::Move { .. } => "Moving".into(),
-            Action::Drag { .. } => "Dragging".into(),
-            Action::Scroll { dy, .. } => if *dy > 0 { "Scrolling up".into() } else { "Scrolling down".into() },
-            Action::Type { text } => format!("Typing \u{201c}{}\u{201d}", ellipsize(text, 40)),
-            Action::Key { combo } => format!("Pressing {combo}"),
-            Action::Wait { seconds } => format!("Waiting {seconds:.1}s"),
-            Action::OpenApp { name } => format!("Opening {name}"),
-            Action::OpenUrl { url, .. } => format!("Opening {}", ellipsize(url, 48)),
-            Action::QuitApp { name } => format!("Quitting {name}"),
-            Action::ComposeEmail { to, .. } => format!("Writing an email to {to}"),
+            Action::Move { .. } => crate::i18n::tr("Moving").into(),
+            Action::Drag { .. } => crate::i18n::tr("Dragging").into(),
+            Action::Scroll { dy, .. } => if *dy > 0 { crate::i18n::tr("Scrolling up").into() } else { crate::i18n::tr("Scrolling down").into() },
+            Action::Type { text } => crate::i18n::trf("Typing \u{201c}{}\u{201d}", &[&(ellipsize(text, 40))]),
+            Action::Key { combo } => crate::i18n::trf("Pressing {}", &[&combo]),
+            Action::Wait { seconds } => crate::i18n::trf("Waiting {}s", &[&format!("{:.1}", seconds)]),
+            Action::OpenApp { name } => crate::i18n::trf("Opening {}", &[&name]),
+            Action::OpenUrl { url, .. } => crate::i18n::trf("Opening {}", &[&(ellipsize(url, 48))]),
+            Action::QuitApp { name } => crate::i18n::trf("Quitting {}", &[&name]),
+            Action::ComposeEmail { to, .. } => crate::i18n::trf("Writing an email to {}", &[&to]),
             Action::BlenderScript { title, .. } => match title {
-                Some(t) => format!("Building \u{201c}{}\u{201d} in Blender", ellipsize(t, 40)),
-                None => "Building in Blender".into(),
+                Some(t) => crate::i18n::trf("Building \u{201c}{}\u{201d} in Blender", &[&(ellipsize(t, 40))]),
+                None => crate::i18n::tr("Building in Blender").into(),
             },
             Action::Annotate { kind, .. } => match kind {
-                AnnotateKind::Circle => "Circling".into(),
-                AnnotateKind::Box => "Highlighting".into(),
-                AnnotateKind::Arrow => "Pointing".into(),
-                AnnotateKind::Draw => "Drawing".into(),
-                AnnotateKind::Spotlight => "Spotlighting".into(),
-                AnnotateKind::Text => "Annotating".into(),
+                AnnotateKind::Circle => crate::i18n::tr("Circling").into(),
+                AnnotateKind::Box => crate::i18n::tr("Highlighting").into(),
+                AnnotateKind::Arrow => crate::i18n::tr("Pointing").into(),
+                AnnotateKind::Draw => crate::i18n::tr("Drawing").into(),
+                AnnotateKind::Spotlight => crate::i18n::tr("Spotlighting").into(),
+                AnnotateKind::Text => crate::i18n::tr("Annotating").into(),
             },
-            Action::ClearOverlay => "Clearing annotations".into(),
-            Action::SetOverlayStyle { .. } => "Restyling overlay".into(),
-            Action::Say { .. } => "Replying".into(),
-            Action::Done { .. } => "Done".into(),
-            Action::AskUser { .. } => "Asking you".into(),
-            Action::Remember { .. } => "Remembering".into(),
+            Action::ClearOverlay => crate::i18n::tr("Clearing annotations").into(),
+            Action::SetOverlayStyle { .. } => crate::i18n::tr("Restyling overlay").into(),
+            Action::Say { .. } => crate::i18n::tr("Replying").into(),
+            Action::Done { .. } => crate::i18n::tr("Done").into(),
+            Action::AskUser { .. } => crate::i18n::tr("Asking you").into(),
+            Action::Remember { .. } => crate::i18n::tr("Remembering").into(),
             Action::Reflex(spec) => spec.describe(),
         }
     }
@@ -144,7 +144,7 @@ pub fn ellipsize(s: &str, max: usize) -> String {
 }
 
 fn sensitive_prop() -> Value {
-    json!({"type": "boolean", "description": "true if this action sends a message/email/post, submits a form or payment, makes a purchase, shares something, or permanently deletes data. Open Skydive will pause for the user's review first."})
+    json!({"type": "boolean", "description": "true if this action sends a message/email/post, submits a form or payment, makes a purchase, shares something, or permanently deletes data. Varvis will pause for the user's review first."})
 }
 
 fn xy() -> Value {
@@ -308,6 +308,34 @@ pub fn specs() -> Vec<ToolSpec> {
             parameters: json!({"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}),
         },
     ]
+}
+
+/// The arguments of a call as its tool declares them. A model may write
+/// `[775]` or `"775"` where one number is asked for; read plainly, that is no
+/// number, and the step looks like it came without a point.
+pub fn fit(mut args: Value, spec: Option<&ToolSpec>) -> Value {
+    let Some(declared) = spec.and_then(|s| s.parameters["properties"].as_object()) else { return args };
+    let Some(given) = args.as_object_mut() else { return args };
+    for (name, value) in given.iter_mut() {
+        let kind = declared.get(name).and_then(|p| p["type"].as_str()).unwrap_or("");
+        if !matches!(kind, "number" | "integer" | "boolean" | "string") {
+            continue;
+        }
+        if let Value::Array(items) = value
+            && items.len() == 1
+        {
+            *value = items.remove(0);
+        }
+        let read = match (kind, value.as_str().map(str::trim)) {
+            ("number" | "integer", Some(s)) => s.parse::<f64>().ok().map(|n| json!(n)),
+            ("boolean", Some(s)) => s.to_lowercase().parse::<bool>().ok().map(Value::Bool),
+            _ => None,
+        };
+        if let Some(v) = read {
+            *value = v;
+        }
+    }
+    args
 }
 
 fn num(v: &Value, k: &str) -> Option<f64> {
@@ -724,5 +752,16 @@ mod tests {
         for s in specs() {
             assert_eq!(s.parameters["type"], "object", "{}", s.name);
         }
+    }
+
+    #[test]
+    fn arguments_are_read_as_the_tool_declares_them() {
+        let specs = specs();
+        let of = |name: &str, args: Value| fit(args, specs.iter().find(|s| s.name == name));
+        assert_eq!(of("click", json!({"x": [775], "y": "48", "target": ["Send"]})), json!({"x": 775, "y": 48.0, "target": "Send"}));
+        assert_eq!(of("click", json!({"x": 5, "sensitive": "True"})), json!({"x": 5, "sensitive": true}));
+        // Not one value: left for the tool to refuse.
+        assert_eq!(of("click", json!({"x": [1, 2], "target": "12"})), json!({"x": [1, 2], "target": "12"}));
+        assert_eq!(of("no_such_tool", json!({"x": [1]})), json!({"x": [1]}));
     }
 }

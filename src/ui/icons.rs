@@ -2,7 +2,7 @@
 
 use egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
 
-/// The Open Skydive pointer: a rounded arrowhead pointing up-left, with its tip
+/// The Varvis pointer: a rounded arrowhead pointing up-left, with its tip
 /// at `tip`. Drawn as two convex halves so it can be filled.
 pub fn pointer(p: &Painter, tip: Pos2, size: f32, fill: Color32, outline: Option<Stroke>) {
     let s = size / 20.0;
@@ -18,22 +18,6 @@ pub fn pointer(p: &Painter, tip: Pos2, size: f32, fill: Color32, outline: Option
     p.add(Shape::convex_polygon(vec![a, notch, bottom], fill, Stroke::NONE));
     // Soften the joins.
     p.add(Shape::line(vec![a, right, notch, bottom, a], Stroke::new(1.6 * s, fill)));
-}
-
-/// The orb: soft blue glow with the pointer inside. Used for the status
-/// indicator and the app icon look.
-pub fn orb(p: &Painter, center: Pos2, radius: f32, glow: f32, core: Color32, pointer_fill: Color32) {
-    let steps = 10;
-    for i in 0..steps {
-        let t = i as f32 / steps as f32;
-        let r = radius * (1.0 + 0.55 * glow * (1.0 - t));
-        let a = (18.0 + 40.0 * t) * (0.4 + 0.6 * glow);
-        p.circle_filled(center, r, core.gamma_multiply(a / 255.0 * 2.0).linear_multiply(0.5));
-    }
-    p.circle_filled(center, radius, core);
-    p.circle_filled(center + vec2(-radius * 0.25, -radius * 0.3), radius * 0.55, Color32::from_white_alpha(46));
-    let size = radius * 1.05;
-    pointer(p, center - vec2(size * 0.42, size * 0.42), size, pointer_fill, None);
 }
 
 pub fn mic(p: &Painter, c: Pos2, size: f32, color: Color32) {
@@ -184,89 +168,50 @@ pub fn gear(p: &Painter, c: Pos2, size: f32, color: Color32, bg: Color32) {
     p.circle_stroke(c, size * 0.13, Stroke::new(size * 0.075, color));
 }
 
-/// The application icon (Dock / taskbar): a rounded light tile with a
-/// glowing blue orb and a navy pointer. Rendered per pixel.
-pub fn app_icon(size: u32) -> egui::IconData {
-    let n = size as f32;
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
-    let corner = n * 0.225;
-    let margin = n * 0.06;
-    let center = (n / 2.0, n / 2.0 + n * 0.01);
-    let orb_r = n * 0.30;
-    // Pointer triangle halves in icon space.
-    let s = n * 0.26 / 20.0;
-    let tip = (center.0 - n * 0.115, center.1 - n * 0.115);
-    let pt = |x: f32, y: f32| (tip.0 + x * s, tip.1 + y * s);
-    let tri1 = [pt(0.0, 0.0), pt(18.0, 7.0), pt(9.5, 9.5)];
-    let tri2 = [pt(0.0, 0.0), pt(9.5, 9.5), pt(7.0, 18.0)];
+/// The application icon (Dock / taskbar): the V mark on a white tile, 1024px.
+const APP_ICON: &[u8] = include_bytes!("../../assets/icon.png");
 
-    for y in 0..size {
-        for x in 0..size {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Rounded-square tile with antialiased edge.
-            let (lx, ly) = (fx - margin, fy - margin);
-            let inner = n - 2.0 * margin;
-            let dx = (corner - lx).max(lx - (inner - corner)).max(0.0);
-            let dy = (corner - ly).max(ly - (inner - corner)).max(0.0);
-            let dist = (dx * dx + dy * dy).sqrt() - corner;
-            let inside_tile = lx >= 0.0 && ly >= 0.0 && lx <= inner && ly <= inner;
-            let tile_a = if inside_tile { (0.5 - dist).clamp(0.0, 1.0) } else { 0.0 };
-            if tile_a <= 0.0 {
-                continue;
-            }
-            // Tile: white to pale blue.
-            let t = fy / n;
-            let mut c = [
-                lerp(250.0, 226.0, t),
-                lerp(252.0, 236.0, t),
-                lerp(255.0, 252.0, t),
-            ];
-            // Orb glow.
-            let d = ((fx - center.0).powi(2) + (fy - center.1).powi(2)).sqrt();
-            let glow = (1.0 - (d / (orb_r * 1.55))).clamp(0.0, 1.0).powf(1.6);
-            c = mix(c, [96.0, 180.0, 250.0], glow * 0.85);
-            if d < orb_r {
-                let k = d / orb_r;
-                let core = [
-                    lerp(56.0, 96.0, k),
-                    lerp(130.0, 200.0, k),
-                    lerp(246.0, 252.0, k),
-                ];
-                let edge = (orb_r - d).clamp(0.0, 1.0);
-                c = mix(c, core, edge);
-            }
-            // Pointer.
-            let p = (fx, fy);
-            if in_tri(p, &tri1) || in_tri(p, &tri2) {
-                let k = ((fy - tip.1) / (n * 0.26)).clamp(0.0, 1.0);
-                c = [lerp(11.0, 8.0, k), lerp(70.0, 30.0, k), lerp(140.0, 90.0, k)];
-            }
-            let i = ((y * size + x) * 4) as usize;
-            rgba[i] = c[0] as u8;
-            rgba[i + 1] = c[1] as u8;
-            rgba[i + 2] = c[2] as u8;
-            rgba[i + 3] = (tile_a * 255.0) as u8;
-        }
+fn app_icon_image(size: u32) -> image::RgbaImage {
+    let icon = image::load_from_memory(APP_ICON).expect("assets/icon.png is a valid PNG").into_rgba8();
+    if icon.width() == size {
+        return icon;
     }
-    egui::IconData { rgba, width: size, height: size }
+    image::imageops::resize(&icon, size, size, image::imageops::FilterType::Lanczos3)
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t.clamp(0.0, 1.0)
+pub fn app_icon(size: u32) -> egui::IconData {
+    egui::IconData { rgba: app_icon_image(size).into_raw(), width: size, height: size }
 }
 
-fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+/// The V tile, `size` points across.
+pub fn brand(ui: &egui::Ui, center: Pos2, size: f32) {
+    let id = egui::Id::unique("varvis-brand");
+    let kept: Option<egui::TextureHandle> = ui.data(|d| d.get_temp(id));
+    let tex = kept.unwrap_or_else(|| {
+        let img = app_icon_image(192);
+        let color = egui::ColorImage::from_rgba_unmultiplied([192, 192], img.as_raw());
+        let tex = ui.ctx().load_texture("varvis-brand", color, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, tex.clone()));
+        tex
+    });
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    ui.painter().image(tex.id(), Rect::from_center_size(center, vec2(size, size)), uv, Color32::WHITE);
 }
 
-fn in_tri(p: (f32, f32), t: &[(f32, f32); 3]) -> bool {
-    let sign = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| (a.0 - c.0) * (b.1 - c.1) - (b.0 - c.0) * (a.1 - c.1);
-    let d1 = sign(p, t[0], t[1]);
-    let d2 = sign(p, t[1], t[2]);
-    let d3 = sign(p, t[2], t[0]);
-    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-    !(neg && pos)
+/// The home-screen icon for the phone page, as a PNG. Phones cut their own
+/// corners and paint see-through parts black, so this one is square and opaque.
+pub fn phone_icon() -> Vec<u8> {
+    let mut img = app_icon_image(180);
+    for p in img.pixels_mut() {
+        let a = p[3] as u32;
+        for c in 0..3 {
+            p[c] = ((p[c] as u32 * a + 255 * (255 - a)) / 255) as u8;
+        }
+        p[3] = 255;
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).expect("PNG into memory");
+    out.into_inner()
 }
 
 #[cfg(test)]
@@ -278,5 +223,13 @@ mod tests {
         let alpha = |x: usize, y: usize| icon.rgba[(y * 64 + x) * 4 + 3];
         assert_eq!(alpha(32, 32), 255);
         assert_eq!(alpha(0, 0), 0);
+    }
+
+    #[test]
+    fn phone_icon_is_opaque_to_the_corners() {
+        let img = image::load_from_memory(&super::phone_icon()).unwrap().into_rgba8();
+        assert_eq!(img.dimensions(), (180, 180));
+        assert!(img.pixels().all(|p| p[3] == 255));
+        assert_eq!(img.get_pixel(0, 0).0, [255; 4]);
     }
 }

@@ -32,8 +32,10 @@ impl Agent {
             // quietly go to the turn-based agent and its other voice.
             log::info!("live: call ended on its own: {why}");
             let mut ui = self.shared.ui.lock();
-            ui.notices.retain(|n| !n.starts_with("The live call"));
-            ui.notices.push(format!("The live call ended: {why}. The microphone is off; click it to call again."));
+            const ENDED: &str = "The live call ended: {}. The microphone is off; click it to call again.";
+            let said = crate::i18n::tr(ENDED);
+            ui.notices.retain(|n| !n.starts_with(said.split('{').next().unwrap_or(said)));
+            ui.notices.push(crate::i18n::trf(ENDED, &[&why]));
             ui.mic_off = true;
             drop(ui);
             self.shared.repaint();
@@ -52,7 +54,7 @@ impl Agent {
         if turn_open && !*halted {
             *halted = true;
             log::info!("live: stopped by the user");
-            self.shared.push_feed(FeedKind::System, "Stopped.");
+            self.shared.push_feed(FeedKind::System, crate::i18n::tr("Stopped."));
         }
         if !matches!(self.shared.status(), Status::Review(_) | Status::Paused) {
             self.shared.set_status(Status::Listening);
@@ -68,18 +70,18 @@ impl Agent {
         if !crate::capture::LiveFeed::screen_access(true) {
             self.shared.push_feed(
                 FeedKind::Error,
-                "Open Skydive can't see your screen yet. Turn it on in System Settings → Privacy & \
-                 Security → Screen Recording, then reopen Open Skydive.",
+                crate::i18n::tr("Varvis can't see your screen yet. Turn it on in System Settings → Privacy & \
+                 Security → Screen Recording, then reopen Varvis."),
             );
-            return CallEnd::Failed("Screen Recording is off for Open Skydive".into());
+            return CallEnd::Failed("Screen Recording is off for Varvis".into());
         }
         if self.ctl.is_none() {
             match Controller::new(self.shared.clone()) {
                 Ok(c) => self.ctl = Some(c),
                 Err(e) => {
                     self.shared
-                        .push_feed(FeedKind::Error, format!("{e:#}. Grant Accessibility permission and try again."));
-                    return CallEnd::Failed("Accessibility is off for Open Skydive".into());
+                        .push_feed(FeedKind::Error, crate::i18n::trf("{}. Grant Accessibility permission and try again.", &[&format!("{e:#}")]));
+                    return CallEnd::Failed("Accessibility is off for Varvis".into());
                 }
             }
         }
@@ -88,7 +90,7 @@ impl Agent {
         self.feed.set_active(true);
         let first = self.feed.wait_newer_than(Instant::now() - Duration::from_secs(1), Duration::from_secs(3));
         let Some(first) = first else {
-            self.shared.push_feed(FeedKind::Error, "No screen frames for the live session.");
+            self.shared.push_feed(FeedKind::Error, crate::i18n::tr("No screen frames for the live session."));
             self.feed.set_active(false);
             return CallEnd::Failed("no screen frames arrived".into());
         };
@@ -96,6 +98,8 @@ impl Agent {
         self.coord_space = match rt.provider {
             RealtimeProvider::Gemini => CoordinateSpace::Normalized1000,
             RealtimeProvider::OpenAi => CoordinateSpace::Image,
+            // Full duplex: `duplex.rs`.
+            RealtimeProvider::Live | RealtimeProvider::WealthyV => CoordinateSpace::Normalized1000,
         };
         self.sync_extensions(&cfg);
         let screen = self.ctl.as_ref().map(|c| c.screen_size()).unwrap_or((1440, 900));
@@ -106,7 +110,7 @@ impl Agent {
             Ok(c) => c,
             Err(e) => {
                 log::warn!("live: could not connect: {e:#}");
-                self.shared.push_feed(FeedKind::Error, format!("Live session: {e:#}"));
+                self.shared.push_feed(FeedKind::Error, crate::i18n::trf("Live session: {}", &[&format!("{e:#}")]));
                 self.feed.set_active(false);
                 self.shared.set_status(Status::Idle);
                 return CallEnd::Failed(drop_reason(&format!("{e:#}")));
@@ -115,7 +119,7 @@ impl Agent {
         let player = match Player::new() {
             Ok(p) => Some(p),
             Err(e) => {
-                self.shared.push_feed(FeedKind::Error, format!("Speaker: {e:#}"));
+                self.shared.push_feed(FeedKind::Error, crate::i18n::trf("Speaker: {}", &[&format!("{e:#}")]));
                 None
             }
         };
@@ -127,7 +131,7 @@ impl Agent {
         self.shared.stop.store(false, Ordering::SeqCst);
         self.usage.begin();
         log::info!("live: session started ({:?}, {})", rt.provider, rt.model.as_deref().unwrap_or(realtime::default_model(rt.provider)));
-        self.shared.push_feed(FeedKind::System, "Live: I can see your screen and hear you.");
+        self.shared.push_feed(FeedKind::System, crate::i18n::tr("Live: I can see your screen and hear you."));
         self.shared.set_status(Status::Listening);
 
         let fps = if rt.frames_per_second > 0.0 { rt.frames_per_second } else { 1.0 };
@@ -693,12 +697,12 @@ impl Agent {
                         match desk.resume().filter(|_| !done_reported) {
                             Some(text) => {
                                 log::info!("live: carrying on with the request on the fresh session");
-                                self.shared.push_feed(FeedKind::System, "Live call reconnected; carrying on.");
+                                self.shared.push_feed(FeedKind::System, crate::i18n::tr("Live call reconnected; carrying on."));
                                 let _ = tx.send(Input::Text(text));
                             }
                             None => self
                                 .shared
-                                .push_feed(FeedKind::System, "Live call reconnected. Say again what you need."),
+                                .push_feed(FeedKind::System, crate::i18n::tr("Live call reconnected. Say again what you need.")),
                         }
                     }
                     Ok(Output::ContextTrimmed { from, to }) => {
@@ -724,11 +728,13 @@ impl Agent {
                             self.shared.set_status(Status::Listening);
                         }
                     }
+                    // Only a full-duplex server says this (`duplex.rs`).
+                    Ok(Output::AnswerLost) => {}
                     Ok(Output::Error(e)) => {
                         let e = crate::redact::redact(&e);
                         log::warn!("live: error {e}");
                         last_error = Some(e.clone());
-                        self.shared.push_feed(FeedKind::Error, format!("Live session: {e}"));
+                        self.shared.push_feed(FeedKind::Error, crate::i18n::trf("Live session: {}", &[&e]));
                     }
                     Ok(Output::Closed) | Err(_) => break 'session,
                 },
@@ -812,20 +818,20 @@ impl Agent {
         self.usage.end();
         self.shared.ui.lock().usage_hours_this_week = self.usage.hours_this_week();
         log::info!("live: session ended");
-        self.shared.push_feed(FeedKind::System, "Live session ended.");
+        self.shared.push_feed(FeedKind::System, crate::i18n::tr("Live session ended."));
         self.shared.set_status(Status::Idle);
         if hung_up {
             CallEnd::HungUp
         } else {
-            CallEnd::Failed(last_error.map_or_else(|| "the connection closed".into(), |e| drop_reason(&e)))
+            CallEnd::Failed(last_error.map_or_else(|| crate::i18n::tr("the connection closed").into(), |e| drop_reason(&e)))
         }
     }
 }
 
 /// A short reason for a call that dropped, for the notice.
-fn drop_reason(e: &str) -> String {
+pub(super) fn drop_reason(e: &str) -> String {
     if e.contains("high demand") || e.contains("overloaded") || e.contains("UNAVAILABLE") {
-        "the model is busy right now".into()
+        crate::i18n::tr("the model is busy right now").into()
     } else {
         clip(e, 140)
     }
@@ -833,11 +839,11 @@ fn drop_reason(e: &str) -> String {
 
 /// How much the screen fingerprint must move to count as a reaction (a
 /// blinking caret or a hover tint stays below this).
-const CHANGE_MIN: f32 = 0.3;
+pub(super) const CHANGE_MIN: f32 = 0.3;
 use super::PRESSED;
 /// What a click result says when the press did nothing and the pointer
 /// clicked instead.
-const PRESSED_THEN_POINTER: &str = "(the press did nothing, so clicked it with the pointer)";
+pub(super) const PRESSED_THEN_POINTER: &str = "(the press did nothing, so clicked it with the pointer)";
 /// A change this big is a new window, dialog or page, not a focus ring or
 /// a few typed letters.
 const BIG_CHANGE: f32 = 1.5;
@@ -928,13 +934,13 @@ fn glide_step(dx: i32, dy: i32) -> (i32, i32) {
 /// is held so the model looks first (live call 00:25: 20 scrolls of up to
 /// 38 notches in a minute, down and up, past what it was looking for).
 #[derive(Default)]
-struct ScrollRun(Vec<Instant>);
+pub(super) struct ScrollRun(Vec<Instant>);
 
 impl ScrollRun {
     const WINDOW: Duration = Duration::from_secs(8);
     const MAX: usize = 3;
 
-    fn check(&mut self, tool: &str, now: Instant) -> Option<String> {
+    pub(super) fn check(&mut self, tool: &str, now: Instant) -> Option<String> {
         if tool != "scroll" {
             self.0.clear();
             return None;
@@ -955,16 +961,16 @@ impl ScrollRun {
 }
 
 #[derive(Default)]
-struct Reclick(Option<(String, (f64, f64), Instant)>);
+pub(super) struct Reclick(Option<(String, (f64, f64), Instant)>);
 
 impl Reclick {
     const SOON: Duration = Duration::from_millis(2500);
 
-    fn record(&mut self, target: &str, p: (f64, f64), changed: bool, now: Instant) {
+    pub(super) fn record(&mut self, target: &str, p: (f64, f64), changed: bool, now: Instant) {
         self.0 = changed.then(|| (target.trim().to_lowercase(), p, now));
     }
 
-    fn check(&mut self, target: &str, p: (f64, f64), now: Instant) -> Option<String> {
+    pub(super) fn check(&mut self, target: &str, p: (f64, f64), now: Instant) -> Option<String> {
         let (t, q, at) = self.0.as_ref()?;
         let same = *t == target.trim().to_lowercase() && StuckClicks::near(*q, p);
         if !same || now.duration_since(*at) > Self::SOON {
@@ -984,7 +990,7 @@ impl Reclick {
 /// misses and the next click there is refused, so the model looks again
 /// instead of clicking the same wrong place over and over.
 #[derive(Default)]
-struct StuckClicks {
+pub(super) struct StuckClicks {
     spot: Option<(f64, f64)>,
     misses: u32,
     last_miss: Option<Instant>,
@@ -994,20 +1000,20 @@ impl StuckClicks {
     /// Model coordinates this close count as the same spot.
     const NEAR: f64 = 30.0;
 
-    fn near(a: (f64, f64), b: (f64, f64)) -> bool {
+    pub(super) fn near(a: (f64, f64), b: (f64, f64)) -> bool {
         (a.0 - b.0).hypot(a.1 - b.1) <= Self::NEAR
     }
 
     /// Misses older than this are forgotten: the page has likely moved on.
     const FORGET: Duration = Duration::from_secs(20);
 
-    fn refuses(&self, p: (f64, f64)) -> bool {
+    pub(super) fn refuses(&self, p: (f64, f64)) -> bool {
         self.misses >= 2
             && self.last_miss.is_some_and(|t| t.elapsed() < Self::FORGET)
             && self.spot.is_some_and(|s| Self::near(s, p))
     }
 
-    fn record(&mut self, p: (f64, f64), changed: bool) {
+    pub(super) fn record(&mut self, p: (f64, f64), changed: bool) {
         if changed {
             self.reset();
             return;
@@ -1022,7 +1028,7 @@ impl StuckClicks {
         self.last_miss = Some(Instant::now());
     }
 
-    fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         *self = Self::default();
     }
 }
@@ -1188,7 +1194,7 @@ impl super::Agent {
     /// decider looking at the newest frame. The bool is whether it was
     /// found. As in freefall, the model clicks at a point the screen gave
     /// it instead of one it guessed.
-    fn find_result(&self, target: &str, request: &str, aim: Option<(f64, f64)>) -> (String, bool) {
+    pub(super) fn find_result(&self, target: &str, request: &str, aim: Option<(f64, f64)>) -> (String, bool) {
         if crate::ax::target_words(target).is_empty() {
             return ("give the target's label as on screen.".into(), false);
         }
@@ -1232,7 +1238,7 @@ impl super::Agent {
         let jpeg = self.feed.latest().map(|f| f.jpeg);
         if let (Some(cfg), Some(jpeg)) = (cfg, jpeg) {
             let display = self.display();
-            let middle = (display.0 / 2.0, display.1 / 2.0);
+            let middle = self.middle();
             if let Some(d @ crate::decider::Decision::Found(_)) =
                 crate::decider::choose(&cfg, request, target, middle, None, &[], Some(jpeg.as_slice()))
                 && let crate::ax::Check::Moved { to, .. } | crate::ax::Check::Hit(to) =
@@ -1274,7 +1280,7 @@ impl super::Agent {
             return None;
         }
         let display = self.display();
-        let middle = (display.0 / 2.0, display.1 / 2.0);
+        let middle = self.middle();
         let here: Vec<_> = crate::ax::labelled_near(middle, 0.0, target)
             .into_iter()
             .filter(|e| crate::ax::on_display(e, display))
@@ -1387,7 +1393,7 @@ fn setup(
     (system, specs)
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(super) fn clip(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &s[..i]),
         None => s.to_string(),
@@ -1395,7 +1401,7 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 /// The `point` tool: aim without clicking, to line up on a new screen.
-fn find_spec() -> crate::llm::ToolSpec {
+pub(super) fn find_spec() -> crate::llm::ToolSpec {
     crate::llm::ToolSpec {
         name: "find",
         description: "Find a control by its label and get its exact x, y, read from the screen. Use it before clicking anything with a label (a button, link, tab, field), then click at that x, y with the same target. For one of several with the same label, say which ('second View job', 'last Reply') or give x, y near it.",
@@ -2248,7 +2254,7 @@ mod live_probe {
         let requests: Vec<&str> = if custom.trim().is_empty() {
             vec![
                 "Open the Calculator app.",
-                "Write an email to test@example.com saying hi from Open Skydive.",
+                "Write an email to test@example.com saying hi from Varvis.",
                 "Open YouTube.",
             ]
         } else {

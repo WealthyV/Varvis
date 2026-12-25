@@ -1,6 +1,6 @@
 # Benchmarks
 
-How Open Skydive is measured, what the numbers are, and how to run each
+How Varvis is measured, what the numbers are, and how to run each
 benchmark yourself. Every number on this page comes from a run you can repeat
 with the commands at the end. Ideas that were measured and did not help are
 listed too, so nobody has to try them again.
@@ -132,7 +132,7 @@ worse at aiming on that layout:
 The model *names* the squares well: with the click tool's description, it
 named the right piece and square in 10 of 12 moves. So when a click target
 names a square (“c7”, “pawn at e7”) and nothing on screen confirms the point,
-Open Skydive reads the board's edge labels (the letters a–h and digits 1–8)
+Varvis reads the board's edge labels (the letters a–h and digits 1–8)
 from Accessibility. It then clicks at the file label's x and the rank label's
 y. That works whichever side the board faces. It is used only when all 16
 labels are there, each edge in a line, and evenly spaced.
@@ -221,7 +221,7 @@ test window itself.
 | | Clicks / min | Avg reaction |
 |---|---:|---:|
 | Screenshot → model → click loop (published figure) | 12.1 | 4,507 ms |
-| **Open Skydive reflex** (no model in the loop) | **1,442** | **42 ms** (median 37, p90 51) |
+| **Varvis reflex** (no model in the loop) | **1,442** | **42 ms** (median 37, p90 51) |
 
 721 hits, 0 misses. Capture runs at 60 fps; detection takes 0.22 ms a frame and
 input 0.07 ms. This is not a like-for-like comparison: the reflex engine reacts
@@ -273,12 +273,12 @@ Each was measured on the plain chess board with `aim_probe`:
 `bench/clicks.html` is a test page with the clicks that went wrong in real calls: unnamed icon buttons, a search box with a hidden skip link, Polish beside a text box, and tabs that each have a Close. Every click is logged on the page and in the tab title. Open it in Chrome and click through the app with the decider on:
 
 ```sh
-AX_REQUEST="like the post" open -n -g -W -a "target/Open Skydive.app" --stdout out.txt --stderr out.txt \
+AX_REQUEST="like the post" open -n -g -W -a "target/Varvis.app" --stdout out.txt --stderr out.txt \
   --env AX_REQUEST --args --ax-click 126 402 "Like (heart icon)"
 ```
 
 
-The model probes need the realtime key (`~/.config/open-skydive/gemini.key`)
+The model probes need the realtime key (`~/.config/varvis/gemini.key`)
 and run one at a time.
 
 ```sh
@@ -352,13 +352,13 @@ clicks.
 ## Timings from real use
 
 Every action the agent runs (typed tasks and live calls) appends one line to
-`timings.jsonl` in the data folder (`~/Library/Application Support/open-skydive/`
+`timings.jsonl` in the data folder (`~/Library/Application Support/varvis/`
 on macOS): the tool, its target, how long it took, how it ended, and for clicks
 whether it was an Accessibility press or a pointer click. Live `find` calls are
 logged too. To see p50, p90 and max per tool:
 
 ```sh
-"/Applications/Open Skydive.app/Contents/MacOS/open-skydive" --timings
+"/Applications/Varvis.app/Contents/MacOS/varvis" --timings
 ```
 
 The file starts over past 5 MB; the previous one is kept as `timings.jsonl.1`.

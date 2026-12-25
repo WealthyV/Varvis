@@ -7,7 +7,7 @@
 //! the model calls `use_skill` to read a skill's instructions (and its files)
 //! when it needs them.
 //!
-//! Open Skydive ships a set of skills (the repo's `skills/` folder) that are
+//! Varvis ships a set of skills (the repo's `skills/` folder) that are
 //! copied in on first start. Installed bundled skills are remembered in
 //! `skills/.bundled`, so one the user deleted is not brought back.
 

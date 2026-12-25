@@ -42,16 +42,16 @@ impl Cmd {
     /// What the feed says it did.
     pub fn describe(&self) -> String {
         match self {
-            Cmd::Scroll(l) if *l > 0 => format!("scrolled down {l} lines"),
-            Cmd::Scroll(l) => format!("scrolled up {} lines", -l),
-            Cmd::Key(k) => format!("pressed {k}"),
-            Cmd::Press(k) => format!("pressed {k}"),
-            Cmd::Open(a) => format!("opened {a}"),
-            Cmd::Link(u) => format!("opened {}", u.trim_start_matches("https://")),
-            Cmd::Click { button: "right", .. } => "right-clicked at the pointer".into(),
-            Cmd::Click { count: 2, .. } => "double-clicked at the pointer".into(),
-            Cmd::Click { .. } => "clicked at the pointer".into(),
-            Cmd::Type(t) => format!("typed \u{201c}{t}\u{201d}"),
+            Cmd::Scroll(l) if *l > 0 => crate::i18n::trf("scrolled down {} lines", &[&l]),
+            Cmd::Scroll(l) => crate::i18n::trf("scrolled up {} lines", &[&(-l)]),
+            Cmd::Key(k) => crate::i18n::trf("pressed {}", &[&k]),
+            Cmd::Press(k) => crate::i18n::trf("pressed {}", &[&k]),
+            Cmd::Open(a) => crate::i18n::trf("opened {}", &[&a]),
+            Cmd::Link(u) => crate::i18n::trf("opened {}", &[&(u.trim_start_matches("https://"))]),
+            Cmd::Click { button: "right", .. } => crate::i18n::tr("right-clicked at the pointer").into(),
+            Cmd::Click { count: 2, .. } => crate::i18n::tr("double-clicked at the pointer").into(),
+            Cmd::Click { .. } => crate::i18n::tr("clicked at the pointer").into(),
+            Cmd::Type(t) => crate::i18n::trf("typed \u{201c}{}\u{201d}", &[&t]),
         }
     }
 }
@@ -269,7 +269,7 @@ fn clean(text: &str) -> String {
     let mut t = t.split_whitespace().collect::<Vec<_>>().join(" ");
     loop {
         let before = t.len();
-        for pre in ["please ", "can you ", "could you ", "hey skydive ", "skydive ", "okay ", "ok ", "now "] {
+        for pre in ["please ", "can you ", "could you ", "hey varvis ", "varvis ", "okay ", "ok ", "now "] {
             if let Some(rest) = t.strip_prefix(pre) {
                 t = rest.to_string();
             }

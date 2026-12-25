@@ -22,6 +22,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub(crate) mod duplex;
+mod hand;
 mod live;
 #[cfg(target_os = "linux")]
 mod linux_apps;
@@ -89,6 +91,32 @@ enum ReviewOutcome {
     Approved,
     Cancelled,
     Stopped,
+    /// A full-duplex call: the model asks the user, and the action waits
+    /// for the same call after their OK (see `duplex.rs`).
+    Asked,
+}
+
+/// A full-duplex model aims at what it sees, and a control under its point is
+/// what it means even if it calls it by another name ("next month" for "Next
+/// page"). The result says what it really was, and one that sends or deletes
+/// still needs the user's OK under its own name.
+fn trust_point(check: ax::Check) -> ax::Check {
+    match check {
+        ax::Check::Wrong { under } => ax::Check::Hit(under),
+        // From a real control onto mere text elsewhere.
+        ax::Check::Moved { to, from: Some(from) } if ax::actionable(&from.role) && !ax::actionable(&to.role) && !from.label.is_empty() => {
+            ax::Check::Hit(from)
+        }
+        c => c,
+    }
+}
+
+/// What the model is told when an action needs the user's OK first.
+fn ask_first(reason: &str) -> String {
+    format!(
+        "not done yet: the user has to agree first ({reason}). Ask them now in one short sentence and wait. After they \
+         agree, make exactly the same call again; if they don't, leave it."
+    )
 }
 
 pub struct Agent {
@@ -127,6 +155,10 @@ pub struct Agent {
     /// A reply was already shown/spoken in this task, so `done` needn't
     /// repeat it.
     replied: bool,
+    /// The full-duplex call that is on: how the user is asked for an OK.
+    talk: Option<Arc<duplex::Talk>>,
+    /// The app the hand works in: it stays that one while the user uses others.
+    works_in: Option<String>,
     /// The user hung up the live call while an action was waiting (the
     /// review loop read the `Live(false)`): the call ends after it.
     hangup: bool,
@@ -244,41 +276,7 @@ pub fn spawn(shared: Arc<Shared>, feed: Arc<LiveFeed>, usage: Arc<Usage>) -> Sen
     std::thread::Builder::new()
         .name("agent".into())
         .spawn(move || {
-            let save = shared.config.read().privacy.save_transcripts;
-            let mut agent = Agent {
-                shared,
-                feed,
-                usage,
-                rx,
-                history: Vec::new(),
-                pending: Vec::new(),
-                last_via: None,
-                last_press: None,
-                last_clicked: None,
-                dead_spots: Vec::new(),
-                last_instant: None,
-                transcript: Transcript::new(save),
-                ctl: None,
-                brain: None,
-                eyes: None,
-                coord_space: CoordinateSpace::Image,
-                frame_size: (1, 1),
-                last_turn_at: Instant::now(),
-                last_input_at: None,
-                force_hermes: false,
-                replaying: false,
-                replied: false,
-                hangup: false,
-                browser: None,
-                repeats: Repeats::default(),
-                refused_click: None,
-                confirmed: false,
-                typed_at: None,
-                term_line: guard::TermLine::default(),
-                term_app: None,
-                opened_terminal: None,
-            };
-            agent.main_loop();
+            Agent::new(shared, feed, usage, rx).main_loop();
         })
         .expect("spawn agent thread");
     tx
@@ -309,6 +307,45 @@ fn model_key(m: &ModelConfig, hermes: bool) -> String {
 }
 
 impl Agent {
+    fn new(shared: Arc<Shared>, feed: Arc<LiveFeed>, usage: Arc<Usage>, rx: Receiver<AgentCmd>) -> Self {
+        let save = shared.config.read().privacy.save_transcripts;
+        Agent {
+            shared,
+            feed,
+            usage,
+            rx,
+            history: Vec::new(),
+            pending: Vec::new(),
+            last_via: None,
+            last_press: None,
+            last_clicked: None,
+            dead_spots: Vec::new(),
+            last_instant: None,
+            transcript: Transcript::new(save),
+            ctl: None,
+            brain: None,
+            eyes: None,
+            coord_space: CoordinateSpace::Image,
+            frame_size: (1, 1),
+            last_turn_at: Instant::now(),
+            last_input_at: None,
+            force_hermes: false,
+            replaying: false,
+            replied: false,
+            hangup: false,
+            talk: None,
+        works_in: None,
+            browser: None,
+            repeats: Repeats::default(),
+            refused_click: None,
+            confirmed: false,
+            typed_at: None,
+            term_line: guard::TermLine::default(),
+            term_app: None,
+            opened_terminal: None,
+        }
+    }
+
     fn main_loop(&mut self) {
         while let Ok(cmd) = self.rx.recv() {
             match cmd {
@@ -323,10 +360,19 @@ impl Agent {
                     while let Ok(AgentCmd::Message(more)) = self.rx.try_recv() {
                         self.pending.push(more);
                     }
-                    *self.shared.request.lock() = self.pending.join(" ");
-                    self.run();
+                    if self.shared.config.read().realtime.full_duplex() {
+                        self.duplex();
+                    } else {
+                        *self.shared.request.lock() = self.pending.join(" ");
+                        self.run();
+                    }
+                }
+                AgentCmd::Chat(t) if self.shared.config.read().realtime.full_duplex() => {
+                    self.pending.push(t);
+                    self.duplex();
                 }
                 AgentCmd::Chat(t) => self.chat(t),
+                AgentCmd::Live(true) if self.shared.config.read().realtime.full_duplex() => self.duplex(),
                 AgentCmd::Live(true) => self.live(),
                 AgentCmd::NewSession => self.reset(),
                 AgentCmd::OpenSession(path) => self.open_session(&path),
@@ -337,25 +383,25 @@ impl Agent {
     }
 
     /// Keys and text go to the app the user is working in, never into Open
-    /// Skydive's own window: while it is in front (the user just typed to
+    /// Varvis's own window: while it is in front (the user just typed to
     /// it), the app before it comes back first. From freefall's act/focus.py.
     fn focus_for_keys(&self) -> Result<()> {
         let Some(front) = crate::apps::front() else { return Ok(()) };
-        if !crate::apps::same_app(&front, "Open Skydive") {
+        if !crate::apps::same_app(&front, "Varvis") {
             return Ok(());
         }
         let Some(app) = crate::apps::behind_us() else {
-            log::warn!("focus: Open Skydive is in front and no other app is open; nothing typed");
-            anyhow::bail!("refused: Open Skydive's own window is in front and no other app is open to type into");
+            log::warn!("focus: Varvis is in front and no other app is open; nothing typed");
+            anyhow::bail!("refused: Varvis's own window is in front and no other app is open to type into");
         };
         let started = Instant::now();
         let back = crate::apps::activate(&app)
             && crate::apps::wait_front(&app, Duration::from_millis(1500)).is_some_and(|f| crate::apps::same_app(&f, &app));
         if !back {
-            log::warn!("focus: could not bring {app} back in front of Open Skydive; nothing typed");
+            log::warn!("focus: could not bring {app} back in front of Varvis; nothing typed");
             anyhow::bail!("refused: could not bring {app} to the front, so nothing was typed; click into it first");
         }
-        log::info!("focus: brought {app} back in front of Open Skydive before typing ({} ms)", started.elapsed().as_millis());
+        log::info!("focus: brought {app} back in front of Varvis before typing ({} ms)", started.elapsed().as_millis());
         Ok(())
     }
 
@@ -368,7 +414,7 @@ impl Agent {
         // The user typed this to us, so we are usually in front: page keys
         // are meant for the app behind.
         let front = match crate::apps::front() {
-            Some(f) if crate::apps::same_app(&f, "Open Skydive") => crate::apps::behind_us(),
+            Some(f) if crate::apps::same_app(&f, "Varvis") => crate::apps::behind_us(),
             f => f,
         };
         let last = self.last_instant.as_ref().map(|(at, c)| (*at, c));
@@ -425,7 +471,7 @@ impl Agent {
                 self.ctl_mut().and_then(|c| c.click(x, y, b, *count))
             }
             crate::instant::Cmd::Type(text) => self.focus_for_keys().and_then(|_| self.ctl_mut()?.type_text(text)),
-            // The app the user was in (not Open Skydive, where they typed this).
+            // The app the user was in (not Varvis, where they typed this).
             crate::instant::Cmd::Link(url) => match front.as_deref().filter(|f| crate::apps::is_browser(f)) {
                 Some(b) => open_url_in(url, b),
                 None => open_target(url),
@@ -542,7 +588,7 @@ impl Agent {
             }
         }
         if self.shared.stop_requested() {
-            self.shared.push_feed(FeedKind::System, "Stopped.");
+            self.shared.push_feed(FeedKind::System, crate::i18n::tr("Stopped."));
             crate::speech::stop();
         }
         self.pending.clear();
@@ -615,8 +661,8 @@ impl Agent {
         if !crate::capture::LiveFeed::screen_access(true) {
             self.shared.push_feed(
                 FeedKind::Error,
-                "Open Skydive can't see your screen yet. Turn it on in System Settings → \
-                 Privacy & Security → Screen Recording, then quit and reopen Open Skydive.",
+                crate::i18n::tr("Varvis can't see your screen yet. Turn it on in System Settings → \
+                 Privacy & Security → Screen Recording, then quit and reopen Varvis."),
             );
             self.pending.clear();
             return;
@@ -624,10 +670,7 @@ impl Agent {
         if self.usage.over_limit(cfg.usage.weekly_limit_hours) {
             self.shared.push_feed(
                 FeedKind::Error,
-                format!(
-                    "Weekly limit of {:.1} h reached. Change [usage] in the config to continue.",
-                    cfg.usage.weekly_limit_hours
-                ),
+                crate::i18n::trf("Weekly limit of {} h reached. Change [usage] in the config to continue.", &[&format!("{:.1}", cfg.usage.weekly_limit_hours)]),
             );
             self.pending.clear();
             return;
@@ -638,7 +681,7 @@ impl Agent {
                 Err(e) => {
                     self.shared.push_feed(
                         FeedKind::Error,
-                        format!("{e:#}. Grant Accessibility permission and try again."),
+                        crate::i18n::trf("{}. Grant Accessibility permission and try again.", &[&format!("{:#}", e)]),
                     );
                     self.pending.clear();
                     return;
@@ -670,7 +713,7 @@ impl Agent {
         }
 
         if self.shared.stop_requested() {
-            self.shared.push_feed(FeedKind::System, "Stopped.");
+            self.shared.push_feed(FeedKind::System, crate::i18n::tr("Stopped."));
             self.log("system", "stopped by user");
             crate::speech::stop();
         }
@@ -714,7 +757,7 @@ impl Agent {
             let frames = self.feed.frames_since(self.last_turn_at, n);
             if frames.is_empty() {
                 anyhow::bail!(
-                    "No screen frames. Grant Screen Recording permission to Open Skydive (or your terminal) and restart it."
+                    "No screen frames. Grant Screen Recording permission to Varvis (or your terminal) and restart it."
                 );
             }
             self.last_turn_at = Instant::now();
@@ -791,7 +834,7 @@ impl Agent {
                         self.force_hermes = true;
                         self.shared.push_feed(
                             FeedKind::System,
-                            "This model has no native tool calling; switching to Hermes-style tool tags.",
+                            crate::i18n::tr("This model has no native tool calling; switching to Hermes-style tool tags."),
                         );
                         self.history.pop();
                         let mut again = said;
@@ -865,7 +908,7 @@ impl Agent {
                 }
             }
         }
-        self.shared.push_feed(FeedKind::System, "Reached the turn limit for this task.");
+        self.shared.push_feed(FeedKind::System, crate::i18n::tr("Reached the turn limit for this task."));
         Ok(())
     }
 
@@ -1201,7 +1244,7 @@ fn instructions(
                was a question, answer with say and then call done.\n"
         };
         format!(
-            "You are Open Skydive, an assistant that operates this computer for the user in real \
+            "You are Varvis, an assistant that operates this computer for the user in real \
              time. You see the screen and act with the mouse and keyboard while the user watches, \
              and the user can talk to you, correct you or redirect you at any moment.\n\n\
              Computer: {os_name}, main display {sw}x{sh} points.\n{see}\n{coords}\n\n\
@@ -1223,7 +1266,7 @@ fn instructions(
              - Before anything that sends a message/email/post, submits a form or payment, \
                makes a purchase, shares, or permanently deletes, set \"sensitive\": true and a \
                short \"reason\"; the user gets a few seconds to review.\n\
-             {finish}- Open Skydive's own control bar and overlay are not visible in the frames.\n\
+             {finish}- Varvis's own control bar and overlay are not visible in the frames.\n\
              - Overlay colours can be changed with set_overlay_style when the user asks.\n\
              - For fast, repetitive visual reactions (games, \"click X whenever it appears\", \
                waiting for a button to appear and then clicking it) use reflex: it watches the \
@@ -1294,7 +1337,8 @@ impl Agent {
         };
         let check = ax::decide(pf, target, under.clone(), &near);
         log::info!("click check at {p:?} for {target:?} in {:?}: {check:?}", t.elapsed());
-        self.settle(pf, target, under, near, check)
+        let check = self.settle(pf, target, under, near, check);
+        if self.talk.is_some() { trust_point(check) } else { check }
     }
 
     /// When the name rules are unsure where a click goes, ask the decider
@@ -1389,6 +1433,12 @@ impl Agent {
         (w as f64, h as f64)
     }
 
+    /// The middle of it, as a point on the desktop.
+    fn middle(&self) -> (f64, f64) {
+        let ((w, h), (x, y)) = (self.display(), crate::screens::origin());
+        (x + w / 2.0, y + h / 2.0)
+    }
+
     /// The element named `target` in the front window, for a click by name.
     /// `Err(true)` when the only match is on another display.
     /// "second View job", "last Reply": the control at that position among
@@ -1402,7 +1452,7 @@ impl Agent {
             return None;
         }
         let display = self.display();
-        let middle = (display.0 / 2.0, display.1 / 2.0);
+        let middle = self.middle();
         let on_screen = |t: &str| -> Vec<ax::Element> {
             ax::labelled_near(middle, 0.0, t).into_iter().filter(|e| ax::on_display(e, display)).collect()
         };
@@ -1439,14 +1489,14 @@ impl Agent {
         // Accessibility.
         if self.shared.config.read().behavior.read_pages
             && let Some(app) = crate::apps::front()
-                .filter(|a| !crate::apps::same_app(a, "Open Skydive"))
+                .filter(|a| !crate::apps::same_app(a, "Varvis"))
                 .or_else(crate::apps::behind_us)
             && let Some(e) = crate::page::find(&app, target)
             && ax::on_display(&e, (w, h))
         {
             return Ok(e);
         }
-        let middle = (w / 2.0, h / 2.0);
+        let middle = self.middle();
         let (here, away): (Vec<_>, Vec<_>) =
             ax::labelled_near(middle, 0.0, target).into_iter().partition(|e| ax::on_display(e, (w, h)));
         // Same-named controls: the screen's middle says nothing about which
@@ -1477,7 +1527,8 @@ impl Agent {
     /// Screen points back to the model's coordinates.
     fn screen_to_model(&self, sx: i32, sy: i32) -> (f64, f64) {
         let (w, h) = self.ctl.as_ref().map(|c| c.screen_size()).unwrap_or((1440, 900));
-        let (fx, fy) = (sx as f64 / w.max(1) as f64, sy as f64 / h.max(1) as f64);
+        let (ox, oy) = crate::screens::origin();
+        let (fx, fy) = ((sx as f64 - ox) / w.max(1) as f64, (sy as f64 - oy) / h.max(1) as f64);
         match self.coord_space {
             CoordinateSpace::Normalized1000 => (fx * 1000.0, fy * 1000.0),
             CoordinateSpace::Image => (fx * self.frame_size.0 as f64, fy * self.frame_size.1 as f64),
@@ -1485,6 +1536,7 @@ impl Agent {
     }
 
     fn to_screen(&self, x: f64, y: f64) -> (i32, i32) {
+        let (ox, oy) = crate::screens::origin();
         let (sw, sh) = self.ctl.as_ref().map(|c| c.screen_size()).unwrap_or((1440, 900));
         let (fx, fy) = match self.coord_space {
             CoordinateSpace::Normalized1000 => (x / 1000.0, y / 1000.0),
@@ -1494,8 +1546,8 @@ impl Agent {
             ),
         };
         (
-            (fx.clamp(0.0, 1.0) * sw as f64).round() as i32,
-            (fy.clamp(0.0, 1.0) * sh as f64).round() as i32,
+            (ox + fx.clamp(0.0, 1.0) * sw as f64).round() as i32,
+            (oy + fy.clamp(0.0, 1.0) * sh as f64).round() as i32,
         )
     }
 
@@ -1524,24 +1576,25 @@ impl Agent {
             });
         }
         let tool = mcp::Hub::global().find(&call.name)?;
-        let desc = format!("Using {}: {}", tool.server, tool.name.replace('_', " "));
+        let desc = crate::i18n::trf("Using {}: {}", &[&tool.server, &(tool.name.replace('_', " "))]);
         if mcp_needs_review(&tool, &call.args) {
             let reason = call
                 .args
                 .get("reason")
                 .and_then(|v| v.as_str())
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("{} can change or delete data", tool.name));
+                .unwrap_or_else(|| crate::i18n::trf("{} can change or delete data", &[&tool.name]));
             match self.review(&desc, &reason, false) {
                 ReviewOutcome::Approved => {}
                 ReviewOutcome::Cancelled => {
-                    self.shared.push_feed(FeedKind::System, format!("Cancelled: {reason}"));
+                    self.shared.push_feed(FeedKind::System, crate::i18n::trf("Cancelled: {}", &[&reason]));
                     self.log("review", &format!("cancelled: {reason}"));
                     return Some((
                         "The user cancelled this action during review. Do not retry it unless they ask.".into(),
                         After::Continue,
                     ));
                 }
+                ReviewOutcome::Asked => return Some((ask_first(&reason), After::Continue)),
                 ReviewOutcome::Stopped => return Some(("stopped by the user".into(), After::Interrupt)),
             }
         }
@@ -1581,7 +1634,7 @@ impl Agent {
         Some(match result {
             Ok(text) => (text, After::Continue),
             Err(e) => {
-                self.shared.push_feed(FeedKind::Error, format!("{desc} failed: {e:#}"));
+                self.shared.push_feed(FeedKind::Error, crate::i18n::trf("{} failed: {}", &[&desc, &format!("{:#}", e)]));
                 (format!("error: {e:#}"), After::Continue)
             }
         })
@@ -1791,10 +1844,11 @@ impl Agent {
                 Ok(None)
             }
             ReviewOutcome::Cancelled => {
-                self.shared.push_feed(FeedKind::System, format!("Cancelled: {reason}"));
+                self.shared.push_feed(FeedKind::System, crate::i18n::trf("Cancelled: {}", &[&reason]));
                 self.log("review", &format!("cancelled: {reason}"));
                 Ok(Some("not done: the user cancelled this during review. Do not retry it unless they ask.".into()))
             }
+            ReviewOutcome::Asked => Ok(Some(ask_first(reason))),
             ReviewOutcome::Stopped => Err(Interrupted.into()),
         }
     }
@@ -1877,7 +1931,7 @@ impl Agent {
                     }
                 }
                 ReviewOutcome::Cancelled => {
-                    self.shared.push_feed(FeedKind::System, format!("Cancelled: {reason}"));
+                    self.shared.push_feed(FeedKind::System, crate::i18n::trf("Cancelled: {}", &[&reason]));
                     self.log("review", &format!("cancelled: {reason}"));
                     if let Some((app, cmd)) = term {
                         self.terminal_outcome(&app, &cmd, "cancelled");
@@ -1897,6 +1951,7 @@ impl Agent {
                         After::Continue,
                     );
                 }
+                ReviewOutcome::Asked => return (ask_first(&reason), After::Continue),
                 ReviewOutcome::Stopped => {
                     if let Some((app, cmd)) = term {
                         self.terminal_outcome(&app, &cmd, "stopped");
@@ -1946,7 +2001,7 @@ impl Agent {
         if guiding(&self.shared.config.read()) && guided(&planned.action) {
             let shown = self.show_step(&planned.action);
             log::info!("guide: showed {desc} instead of doing it{}", shown.as_deref().map(|w| format!(" ({w})")).unwrap_or_default());
-            self.shared.push_feed(FeedKind::Action, format!("Guide: {desc}"));
+            self.shared.push_feed(FeedKind::Action, crate::i18n::trf("Guide: {}", &[&desc]));
             return (guide_line(&planned.action, shown.as_deref()), After::Continue);
         }
 
@@ -1998,7 +2053,7 @@ impl Agent {
                 )
             }
             Err(e) => {
-                self.shared.push_feed(FeedKind::Error, format!("{desc} failed: {e:#}"));
+                self.shared.push_feed(FeedKind::Error, crate::i18n::trf("{} failed: {}", &[&desc, &format!("{:#}", e)]));
                 (format!("error: {e:#}"), After::Continue)
             }
         }
@@ -2118,7 +2173,7 @@ impl Agent {
                         ax::Check::Unknown => None,
                     };
                     if let Some(l) = lands_on.filter(|l| guard::risky_click(l) || (self.typed_recently() && guard::submits_typed(l)))
-                        && let Some(msg) = self.confirm_here(&action.describe(), &format!("Click \u{201c}{l}\u{201d}"))?
+                        && let Some(msg) = self.confirm_here(&action.describe(), &crate::i18n::trf("Click \u{201c}{}\u{201d}", &[&l]))?
                     {
                         return ok(&msg);
                     }
@@ -2254,7 +2309,7 @@ impl Agent {
                 }
             }
             Action::Wait { seconds } => {
-                self.shared.set_status(Status::Acting(format!("Waiting {seconds:.1}s")));
+                self.shared.set_status(Status::Acting(crate::i18n::trf("Waiting {}s", &[&format!("{:.1}", seconds)])));
                 let until = Instant::now() + Duration::from_secs_f64(*seconds);
                 while Instant::now() < until {
                     if self.shared.stop_requested() || self.shared.takeover.load(Ordering::SeqCst) {
@@ -2266,6 +2321,7 @@ impl Agent {
                 ok("ok")
             }
             Action::OpenApp { name } => {
+                let name = &crate::apps::bundle_name(name);
                 open_app(name)?;
                 if crate::apps::is_browser(name) {
                     self.browser = Some(name.clone());
@@ -2329,6 +2385,7 @@ impl Agent {
                     screen; it is not sent. If Gmail shows a sign-in page, ask the user to sign in.")
             }
             Action::QuitApp { name } => {
+                let name = &crate::apps::bundle_name(name);
                 let said = crate::apps::quit(name);
                 if self.browser.as_deref().is_some_and(|b| crate::apps::same_app(b, name)) {
                     self.browser = None;
@@ -2602,9 +2659,9 @@ impl Agent {
         self.shared.push_feed(
             FeedKind::System,
             if by_voice {
-                "Paused. Say \u{201c}continue\u{201d} or press Resume when you're ready."
+                crate::i18n::tr("Paused. Say \u{201c}continue\u{201d} or press Resume when you're ready.")
             } else {
-                "You took control. Open Skydive paused."
+                crate::i18n::tr("You took control. Varvis paused.")
             },
         );
         self.shared.agent_cursor_visible.store(false, Ordering::SeqCst);
@@ -2632,7 +2689,7 @@ impl Agent {
         self.shared.takeover.store(false, Ordering::SeqCst);
         self.shared.voice_paused.store(false, Ordering::SeqCst);
         self.shared.agent_cursor_visible.store(true, Ordering::SeqCst);
-        self.shared.push_feed(FeedKind::System, "Resumed.");
+        self.shared.push_feed(FeedKind::System, crate::i18n::tr("Resumed."));
         self.last_input_at = Some(Instant::now());
         true
     }
@@ -2652,7 +2709,14 @@ impl Agent {
             duration: Duration::from_secs_f32(secs),
             waits,
         };
+        if waits && self.talk.as_ref().is_some_and(|t| t.may(desc)) {
+            return ReviewOutcome::Approved;
+        }
         self.shared.set_status(Status::Review(review.clone()));
+        if waits && self.talk.is_some() {
+            self.log("review", reason);
+            return ReviewOutcome::Asked;
+        }
         self.log("review", reason);
         loop {
             if self.shared.stop_requested() {
@@ -2957,12 +3021,12 @@ fn chat_system_prompt(active_skills: &[skills::Skill]) -> String {
         _ => "a Linux computer",
     };
     let mut s = format!(
-        "You are Open Skydive, a helpful assistant on the user's {os}. Right now you are in chat \
+        "You are Varvis, a helpful assistant on the user's {os}. Right now you are in chat \
          mode: you cannot see the screen or use the mouse and keyboard. Answer directly, accurately and \
          concisely. Use Markdown (short headings, lists, tables, fenced code blocks with a \
          language) when it makes the answer clearer. If the user asks you to do something on \
          their computer that your tools can't do, say you can do it once they turn on \"Use computer\" \
-         below the message box (or use the Open Skydive bar). Today is {}.",
+         below the message box (or use the Varvis bar). Today is {}.",
         chrono::Local::now().format("%A %Y-%m-%d"),
     );
     s.push_str(&extensions_prompt(active_skills, true));
@@ -3073,13 +3137,17 @@ fn typed_result(text: &str) -> String {
             e.describe()
         ),
         ax::Typed::NoField(e) => format!(
-            "typed, but no text box had focus ({} did), so the keys likely went to the page or app, not \
+            "{TYPED_TO_APP} ({} did), so the keys likely went to the page or app, not \
              into a field. Click the field first, then type.",
             e.map(|e| e.describe()).unwrap_or_else(|| "nothing".into())
         ),
         ax::Typed::Unknown => "ok".into(),
     }
 }
+
+/// The keys went out, and no text box took them. A calculator or a game wants
+/// it that way.
+const TYPED_TO_APP: &str = "typed, but no text box had focus";
 
 /// How many empty replies in a task are asked again before it ends.
 const EMPTY_RETRIES: u32 = 2;

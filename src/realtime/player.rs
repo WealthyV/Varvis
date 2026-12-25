@@ -38,31 +38,99 @@ pub struct Player {
     _stop: crossbeam_channel::Sender<()>,
 }
 
+/// Runs `open` on a thread of its own, which keeps the stream it returns
+/// (it can't move between threads) until the `Player` is dropped.
+fn host<S>(open: impl FnOnce() -> Result<(S, Arc<Shared>)> + Send + 'static) -> Result<Player> {
+    let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<Arc<Shared>>>(1);
+    let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
+    std::thread::Builder::new().name("realtime-player".into()).spawn(move || {
+        let stream = match open() {
+            Ok((stream, shared)) => {
+                let _ = ready_tx.send(Ok(shared));
+                stream
+            }
+            Err(e) => {
+                let _ = ready_tx.send(Err(e));
+                return;
+            }
+        };
+        // Park until the Player is dropped (the sender disconnects).
+        let _ = stop_rx.recv();
+        drop(stream);
+    })?;
+    let shared = ready_rx.recv().map_err(|_| anyhow!("audio output thread ended unexpectedly"))??;
+    Ok(Player { shared, _stop: stop_tx })
+}
+
+/// The speaker and the microphone as one voice unit: the system takes what
+/// the speaker plays out of what the microphone hears, so the microphone can
+/// stay open while the model talks.
+#[cfg(target_os = "macos")]
+fn build_duplex(mic: crossbeam_channel::Sender<(Vec<f32>, u32)>) -> Result<(coreaudio::audio_unit::AudioUnit, Arc<Shared>)> {
+    use coreaudio::audio_unit::audio_format::LinearPcmFlags;
+    use coreaudio::audio_unit::render_callback::{Args, data::NonInterleaved};
+    use coreaudio::audio_unit::{AudioUnit, Element, IOType, SampleFormat, Scope, StreamFormat};
+    use objc2_audio_toolbox as at;
+    const RATE: u32 = 48_000;
+    let fail = |what: &'static str| move |e: coreaudio::Error| anyhow!("{what}: {e}");
+    let mut unit = AudioUnit::new_uninitialized(IOType::VoiceProcessingIO).map_err(fail("voice unit"))?;
+    let format = StreamFormat {
+        sample_rate: RATE as f64,
+        sample_format: SampleFormat::F32,
+        flags: LinearPcmFlags::IS_FLOAT | LinearPcmFlags::IS_PACKED | LinearPcmFlags::IS_NON_INTERLEAVED,
+        channels: 1,
+    };
+    unit.set_stream_format(format, Scope::Output, Element::Input).map_err(fail("microphone format"))?;
+    unit.set_stream_format(format, Scope::Input, Element::Output).map_err(fail("speaker format"))?;
+    // Leave the sound of other apps as loud as it can be.
+    let ducking = at::AUVoiceIOOtherAudioDuckingConfiguration {
+        mEnableAdvancedDucking: 0,
+        mDuckingLevel: at::AUVoiceIOOtherAudioDuckingLevel::Min,
+    };
+    if let Err(e) =
+        unit.set_property(at::kAUVoiceIOProperty_OtherAudioDuckingConfiguration, Scope::Global, Element::Output, Some(&ducking))
+    {
+        log::info!("voice unit: other apps may get quieter: {e}");
+    }
+    let shared = Arc::new(Shared {
+        queue: Mutex::new(Queue { samples: VecDeque::new(), resampler: None, generation: 0, audible_until: None }),
+        device_rate: RATE,
+    });
+    let speaker = shared.clone();
+    unit.set_render_callback(move |mut args: Args<NonInterleaved<f32>>| {
+        for channel in args.data.channels_mut() {
+            fill(&speaker, channel, 1, Duration::from_millis(30), |x| x);
+        }
+        Ok(())
+    })
+    .map_err(fail("speaker"))?;
+    unit.set_input_callback(move |args: Args<NonInterleaved<f32>>| {
+        if let Some(channel) = args.data.channels().next() {
+            let _ = mic.try_send((channel.to_vec(), RATE));
+        }
+        Ok(())
+    })
+    .map_err(fail("microphone"))?;
+    unit.initialize().map_err(fail("voice unit"))?;
+    unit.start().map_err(fail("voice unit"))?;
+    Ok((unit, shared))
+}
+
 impl Player {
+    /// A speaker whose voice the microphone doesn't hear: `mic` gets what the
+    /// user says, also while the model is talking.
+    #[cfg(target_os = "macos")]
+    pub fn with_microphone(mic: crossbeam_channel::Sender<(Vec<f32>, u32)>) -> Result<Self> {
+        host(move || build_duplex(mic))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn with_microphone(_: crossbeam_channel::Sender<(Vec<f32>, u32)>) -> Result<Self> {
+        bail!("no echo cancellation on this system")
+    }
+
     pub fn new() -> Result<Self> {
-        let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<Arc<Shared>>>(1);
-        let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
-        std::thread::Builder::new()
-            .name("realtime-player".into())
-            .spawn(move || {
-                let stream = match build_stream() {
-                    Ok((stream, shared)) => {
-                        let _ = ready_tx.send(Ok(shared));
-                        stream
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                        return;
-                    }
-                };
-                // Park until the Player is dropped (the sender disconnects).
-                let _ = stop_rx.recv();
-                drop(stream);
-            })?;
-        let shared = ready_rx
-            .recv()
-            .map_err(|_| anyhow!("audio output thread ended unexpectedly"))??;
-        Ok(Self { shared, _stop: stop_tx })
+        host(build_stream)
     }
 
     /// Queue PCM16 mono audio recorded at `rate`.
@@ -253,5 +321,51 @@ mod tests {
         assert!(p.is_playing());
         p.flush();
         assert!(!p.is_playing());
+    }
+
+    /// How much of its own voice the microphone hears, with and without the
+    /// voice unit. Speaks out loud for some seconds.
+    /// `PROBE_SPEECH=a.wav cargo test --release echo_probe -- --ignored --nocapture`
+    #[test]
+    #[ignore = "uses the speaker and the microphone"]
+    fn echo_probe() {
+        let raw = std::fs::read(std::env::var("PROBE_SPEECH").expect("PROBE_SPEECH")).unwrap();
+        let pcm: Vec<i16> = raw[4096..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len().max(1) as f32).sqrt();
+        let (tx, rx) = crossbeam_channel::unbounded::<(Vec<f32>, u32)>();
+        let listen = |secs: f32| {
+            let until = Instant::now() + Duration::from_secs_f32(secs);
+            let mut heard = Vec::new();
+            while let Ok((s, _)) = rx.recv_deadline(until) {
+                heard.extend(s);
+            }
+            heard
+        };
+        let p = Player::with_microphone(tx.clone()).expect("voice unit");
+        let room = listen(1.5);
+        p.play(&pcm, 48_000);
+        let _ = listen(0.6);
+        let own = listen(2.0);
+        println!("voice unit: {} samples, room {:.5}, while speaking {:.5}", own.len(), rms(&room), rms(&own));
+        drop(p);
+        let dev = cpal::default_host().default_input_device().expect("mic");
+        let conf = dev.default_input_config().expect("mic config");
+        let ch = conf.channels() as usize;
+        let mic = dev
+            .build_input_stream(
+                conf.into(),
+                move |d: &[f32], _: &cpal::InputCallbackInfo| {
+                    let _ = tx.send((d.iter().step_by(ch).copied().collect(), 0));
+                },
+                |e| eprintln!("{e}"),
+                None,
+            )
+            .expect("mic stream");
+        mic.play().unwrap();
+        let p = Player::new().expect("speaker");
+        let room = listen(1.0);
+        p.play(&pcm, 48_000);
+        let _ = listen(0.6);
+        println!("plain: room {:.5}, while speaking {:.5}", rms(&room), rms(&listen(2.0)));
     }
 }

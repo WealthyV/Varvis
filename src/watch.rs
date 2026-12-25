@@ -176,8 +176,8 @@ fn run(shared: Arc<Shared>) {
     }
     let Some(dev) = DeviceState::checked_new() else {
         shared.notice(
-            "Accessibility permission is missing: takeover detection, double-Esc and the hotkey \
-             are off. Enable it in System Settings → Privacy & Security → Accessibility, then restart.",
+            crate::i18n::tr("Accessibility permission is missing: takeover detection, double-Esc and the hotkey \
+             are off. Enable it in System Settings → Privacy & Security → Accessibility, then restart."),
         );
         return;
     };
@@ -227,7 +227,7 @@ fn run(shared: Arc<Shared>) {
             let (ax, ay) = shared.agent_pos();
             let far = (mouse.coords.0 - ax).abs() > TAKEOVER_DISTANCE
                 || (mouse.coords.1 - ay).abs() > TAKEOVER_DISTANCE;
-            if !yielding && ((moved && far) || (user_click && far)) {
+            if !yielding && far && (moved || user_click) {
                 log::info!("user took over at {:?}", mouse.coords);
                 shared.takeover.store(true, Ordering::SeqCst);
                 shared.set_status(Status::Paused);

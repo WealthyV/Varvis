@@ -32,7 +32,7 @@ mod mac {
 
     define_class!(
         #[unsafe(super(NSObject))]
-        #[name = "OpenSkydiveMacSound"]
+        #[name = "VarvisMacSound"]
         #[ivars = Ivars]
         struct SoundOutput;
 
@@ -121,7 +121,7 @@ mod mac {
                 cfg.setMinimumFrameInterval(CMTime::new(1, 1));
                 let stream = SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &cfg, None);
                 let output = SoundOutput::new(Box::new(sink));
-                let queue = DispatchQueue::new("OpenSkydiveMacSound", DispatchQueueAttr::SERIAL);
+                let queue = DispatchQueue::new("VarvisMacSound", DispatchQueueAttr::SERIAL);
                 let proto: &ProtocolObject<dyn SCStreamOutput> = ProtocolObject::from_ref(&*output);
                 stream
                     .addStreamOutput_type_sampleHandlerQueue_error(proto, SCStreamOutputType::Audio, Some(&queue))

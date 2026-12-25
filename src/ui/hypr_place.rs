@@ -120,15 +120,15 @@ mod tests {
             [
                 "dispatch",
                 "movewindowpixel",
-                "exact 3728 1245,title:^(Open Skydive Bar)$",
+                "exact 3728 1245,title:^(Varvis Bar)$",
             ]
         );
     }
 
     #[test]
     fn ours_has_focus_matches_only_our_pid() {
-        assert!(ours_has_focus(r#"{"pid": 4242, "class": "open-skydive"}"#, 4242));
-        assert!(!ours_has_focus(r#"{"pid": 4242, "class": "open-skydive"}"#, 999));
+        assert!(ours_has_focus(r#"{"pid": 4242, "class": "varvis"}"#, 4242));
+        assert!(!ours_has_focus(r#"{"pid": 4242, "class": "varvis"}"#, 999));
         assert!(!ours_has_focus("{}", 4242));
         assert!(!ours_has_focus("not json", 4242));
     }

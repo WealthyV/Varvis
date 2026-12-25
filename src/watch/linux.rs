@@ -1934,7 +1934,7 @@ mod tests {
     /// afterwards.
     fn temp_scan_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir()
-            .join(format!("open-skydive-scan-{name}-{}", std::process::id()));
+            .join(format!("varvis-scan-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("cannot create the temp scan dir");
         dir
@@ -2047,7 +2047,7 @@ mod tests {
         btns.insert(KeyCode::BTN_LEFT);
         let mut user_mouse = VirtualDevice::builder()
             .expect("cannot open /dev/uinput")
-            .name("open-skydive test user mouse")
+            .name("varvis test user mouse")
             .with_relative_axes(&rels)
             .expect("cannot register the relative axes")
             .with_keys(&btns)

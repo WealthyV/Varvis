@@ -3,6 +3,7 @@
 //! banner, notices and the orb's menu (right-click). Clicking the orb opens
 //! the full bar for typing; the window only ever covers what is drawn.
 
+use crate::i18n::{tr, trf};
 use super::theme::{body, Palette};
 use super::{icons, notice, pill, pretty_hotkey, App};
 use crate::agent::AgentCmd;
@@ -166,43 +167,37 @@ enum Button {
 fn pill_state(status: &Status, listening: bool, speaking: bool, running: bool, chatting: bool, live: bool) -> (String, Button) {
     if live {
         let label = match status {
-            Status::Review(r) => format!("Review · {}", r.short()),
-            Status::Paused => "Paused".into(),
-            Status::Thinking => "Connecting".into(),
+            Status::Review(r) => trf("Review · {}", &[&(r.short())]),
+            Status::Paused => tr("Paused").into(),
+            Status::Thinking => tr("Connecting").into(),
             Status::Acting(s) => match first_word(s) {
-                Some(w) => format!("Live · {w}"),
-                None => "Live · Working".into(),
+                Some(w) => trf("Live · {}", &[&w]),
+                None => tr("Live · Working").into(),
             },
-            _ if speaking => "Live · Speaking".into(),
-            _ => "Live · Listening".into(),
+            _ if speaking => tr("Live · Speaking").into(),
+            _ => tr("Live · Listening").into(),
         };
         return (label, Button::Stop);
     }
     match status {
-        Status::Review(r) => (format!("Review · {}", r.short()), Button::Stop),
-        Status::Paused => ("Paused".into(), Button::Stop),
-        Status::Thinking => ("Thinking".into(), Button::Stop),
+        Status::Review(r) => (trf("Review · {}", &[&(r.short())]), Button::Stop),
+        Status::Paused => (tr("Paused").into(), Button::Stop),
+        Status::Thinking => (tr("Thinking").into(), Button::Stop),
         Status::Acting(s) => match first_word(s) {
-            Some(w) => (format!("Working · {w}"), Button::Stop),
-            None => ("Working".into(), Button::Stop),
+            Some(w) => (trf("Working · {}", &[&w]), Button::Stop),
+            None => (tr("Working").into(), Button::Stop),
         },
-        _ if running => ("Working".into(), Button::Stop),
-        _ if chatting => ("Replying".into(), Button::Stop),
-        _ if speaking => ("Speaking".into(), Button::Stop),
-        _ if listening || *status == Status::Listening => ("Listening".into(), Button::MicOff),
-        _ => ("Ready".into(), Button::Mic),
+        _ if running => (tr("Working").into(), Button::Stop),
+        _ if chatting => (tr("Replying").into(), Button::Stop),
+        _ if speaking => (tr("Speaking").into(), Button::Stop),
+        _ if listening || *status == Status::Listening => (tr("Listening").into(), Button::MicOff),
+        _ => (tr("Ready").into(), Button::Mic),
     }
 }
 
 /// "Clicking “Export”" → "Clicking".
 fn first_word(s: &str) -> Option<String> {
-    let w: String = s
-        .split_whitespace()
-        .next()?
-        .trim_matches(|c: char| !c.is_alphanumeric())
-        .chars()
-        .take(14)
-        .collect();
+    let w: String = s.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty())?.chars().take(14).collect();
     (!w.is_empty()).then_some(w)
 }
 
@@ -281,7 +276,12 @@ impl App {
         let card = self.menu_open || !notices.is_empty() || matches!(status, Status::Review(_) | Status::Paused);
         let card_a = ctx.animate_bool_with_time(Id::unique("orb-card"), card, 0.16);
 
-        let (label, button) = pill_state(&status, listening, speaking, running, chatting, live);
+        let (label, mut button) = pill_state(&status, listening, speaking, running, chatting, live);
+        // The microphone is on all the time: its button turns it off, and
+        // there is something to stop only while something is done or said.
+        if live && listening && !running && !speaking && self.shared.config.read().realtime.full_duplex() {
+            button = Button::MicOff;
+        }
         let galley = ui.painter().layout_no_wrap(label, body(12.0), pal.text);
         let pill_w = (11.0 + galley.size().x + 7.0 + BTN + 3.0).ceil();
 
@@ -334,7 +334,7 @@ impl App {
             Button::MicOff => icons::close(p, btn_rect.center(), 15.0, pal.text),
             Button::Mic => icons::mic(p, btn_rect.center(), 13.0, pal.text),
         }
-        let btn = if live { btn.on_hover_text("End the live call") } else { btn };
+        let btn = if live { btn.on_hover_text(tr("End the live call")) } else { btn };
         if btn.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             self.pill_button(button, running || chatting);
         }
@@ -387,6 +387,8 @@ impl App {
 
     fn pill_button(&mut self, button: Button, busy: bool) {
         match button {
+            // Full duplex: stop the work; the microphone stays on.
+            Button::Stop if self.shared.config.read().realtime.full_duplex() => self.stop(),
             Button::Stop if self.voice.in_call() => {
                 // Hang up: the call, its voice and the microphone stop.
                 log::info!("live: hung up from the pill");
@@ -445,7 +447,7 @@ impl App {
     }
 
     fn compact_review(&mut self, ui: &mut Ui, pal: &Palette, r: &crate::shared::Review) {
-        ui.label(RichText::new("Review before Open Skydive continues").strong().size(13.0));
+        ui.label(RichText::new(tr("Review before Varvis continues")).strong().size(13.0));
         ui.add(egui::Label::new(RichText::new(&r.reason).size(12.5).color(pal.text)).wrap());
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
         ui.painter().rect_filled(bar, 2.0, pal.warn.gamma_multiply(0.25));
@@ -458,7 +460,7 @@ impl App {
                 if pill(ui, pal, r.go(), true).clicked() {
                     self.send(AgentCmd::ApproveReview);
                 }
-                if pill(ui, pal, "Cancel", false).clicked() {
+                if pill(ui, pal, tr("Cancel"), false).clicked() {
                     self.send(AgentCmd::CancelReview);
                 }
             });
@@ -469,12 +471,12 @@ impl App {
         let info = super::PauseInfo::read(&self.shared);
         ui.horizontal(|ui| {
             super::pause_badge(ui, pal);
-            ui.label(RichText::new("Paused").strong().size(13.5));
+            ui.label(RichText::new(tr("Paused")).strong().size(13.5));
         });
         let hint = if info.by_voice {
-            "You asked to wait. Say \u{201c}continue\u{201d} or press Resume."
+            tr("You asked to wait. Say \u{201c}continue\u{201d} or press Resume.")
         } else {
-            "You moved the mouse. Resume to carry on, or click the orb to change the task."
+            tr("You moved the mouse. Resume to carry on, or click the orb to change the task.")
         };
         ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(pal.muted)).wrap());
         if let Some(task) = &info.task {
@@ -493,10 +495,10 @@ impl App {
         // window grew to the height of the screen.
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if pill(ui, pal, "Resume", true).clicked() {
+                if pill(ui, pal, tr("Resume"), true).clicked() {
                     self.send(AgentCmd::Resume);
                 }
-                if pill(ui, pal, "Stop", false).clicked() {
+                if pill(ui, pal, tr("Stop"), false).clicked() {
                     self.stop();
                 }
             });
@@ -505,20 +507,20 @@ impl App {
 
     fn compact_menu(&mut self, ui: &mut Ui, pal: &Palette) {
         let hotkey = pretty_hotkey(&self.shared.config.read().behavior.hotkey);
-        if menu_row(ui, pal, "Type a message", &hotkey) {
+        if menu_row(ui, pal, tr("Type a message"), &hotkey) {
             self.open_bar();
         }
-        if menu_row(ui, pal, "Open chat", "") {
+        if menu_row(ui, pal, tr("Open chat"), "") {
             self.menu_open = false;
             self.open_chat();
         }
-        if menu_row(ui, pal, "Settings", "") {
+        if menu_row(ui, pal, tr("Settings"), "") {
             self.open_bar();
             self.settings_open = true;
         }
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         ui.painter().rect_filled(line, 0.0, pal.surface_stroke);
-        if menu_row(ui, pal, "Quit Open Skydive", "") {
+        if menu_row(ui, pal, tr("Quit Varvis"), "") {
             ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Close);
         }
     }
@@ -590,6 +592,7 @@ mod tests {
     #[test]
     fn first_words() {
         assert_eq!(first_word("Pressing cmd+shift+e").as_deref(), Some("Pressing"));
+        assert_eq!(first_word("\u{9ede}\u{6309}\u{300c}\u{532f}\u{51fa}\u{300d}").as_deref(), Some("\u{9ede}\u{6309}"));
         assert_eq!(first_word("  "), None);
     }
 }

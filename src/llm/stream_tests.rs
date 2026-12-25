@@ -1,5 +1,5 @@
 //! End-to-end streaming tests against a fake SSE server on localhost.
-//! They check the property that makes Open Skydive feel real-time: each tool
+//! They check the property that makes Varvis feel real-time: each tool
 //! call is delivered as soon as it is complete, before the response ends,
 //! and an abort closes the stream immediately.
 

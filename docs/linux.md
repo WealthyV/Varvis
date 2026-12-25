@@ -8,7 +8,7 @@ Linux support was contributed by **[Satish Ramteare (@sramteare)](https://github
 
 | Area | How it works |
 |---|---|
-| **Mouse and keyboard** | A virtual input device (`open-skydive virtual input`) through `/dev/uinput`. Clicks land on the exact pixel at fractional scales, across monitors. Typing uses a US key map. |
+| **Mouse and keyboard** | A virtual input device (`varvis virtual input`) through `/dev/uinput`. Clicks land on the exact pixel at fractional scales, across monitors. Typing uses a US key map. |
 | **Takeover, Esc Esc and the hotkey** | The keyboards and pointers in `/dev/input` are read directly, skipping the app's own virtual device, so any real motion, click or touch is yours. |
 | **Screen capture** | `grim` on the monitor that input aims at, at about 7 fps on a 4K monitor. The app's own bar and chat window are greyed out of the frames the model sees. |
 | **Overlay** | Sized to that monitor's logical size. |
@@ -62,8 +62,8 @@ A Wayland app can't place its own window, so the full-screen overlay needs a rul
 
 ```
 windowrule {
-    name = open-skydive-overlay
-    match:title = ^(Open Skydive Overlay)$
+    name = varvis-overlay
+    match:title = ^(Varvis Overlay)$
     float = true
     pin = true
     move = 0 0
@@ -75,11 +75,11 @@ windowrule {
 }
 ```
 
-If you use a title-bar plugin such as hyprbars, also give Open Skydive's windows no bar. Plugin decorations aren't part of the window geometry Hyprland reports, so they wouldn't be greyed out of captures.
+If you use a title-bar plugin such as hyprbars, also give Varvis's windows no bar. Plugin decorations aren't part of the window geometry Hyprland reports, so they wouldn't be greyed out of captures.
 
 ### 5. Config
 
-In `~/.config/open-skydive/config.toml`:
+In `~/.config/varvis/config.toml`:
 
 ```toml
 [voice]
@@ -91,7 +91,7 @@ hotkey = "super+shift+space"    # the default, cmd+shift+space, means Super+Shif
 
 Pick a hotkey that your Hyprland binds don't already use: `Super+Shift+Space` is a common one for toggling floating windows.
 
-To force the old input path, set `OPEN_SKYDIVE_INPUT=enigo`.
+To force the old input path, set `VARVIS_INPUT=enigo`.
 
 ## Not yet on Linux
 

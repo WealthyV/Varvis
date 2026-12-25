@@ -381,11 +381,11 @@ fn unicode_press_allowed(modified: bool, layout_us: bool, combo_safe: bool) -> b
 }
 
 /// Name advertised for the virtual device (visible in input device lists).
-pub const DEVICE_NAME: &str = "open-skydive virtual input";
+pub const DEVICE_NAME: &str = "varvis virtual input";
 
 /// The name Hyprland gives the virtual keyboard: [`DEVICE_NAME`] lowercased
 /// with spaces replaced by '-'.
-const KEYBOARD_NAME: &str = "open-skydive-virtual-input";
+const KEYBOARD_NAME: &str = "varvis-virtual-input";
 
 /// Absolute axis range: every position maps onto `0..=ABS_MAX` per axis.
 const ABS_MAX: i32 = 65535;
@@ -1885,14 +1885,14 @@ mod tests {
     #[test]
     fn layout_is_us_reads_the_active_keymap() {
         // `hyprctl devices -j`, trimmed to the fields that matter.
-        const US: &str = r#"{"keyboards":[{"name":"open-skydive-virtual-input","active_keymap":"English (US)","model":"virtual"},{"name":"at-keyboard","active_keymap":"German"}]}"#;
-        assert_eq!(layout_is_us(US, "open-skydive-virtual-input"), Some(true));
+        const US: &str = r#"{"keyboards":[{"name":"varvis-virtual-input","active_keymap":"English (US)","model":"virtual"},{"name":"at-keyboard","active_keymap":"German"}]}"#;
+        assert_eq!(layout_is_us(US, "varvis-virtual-input"), Some(true));
         const GERMAN: &str =
-            r#"{"keyboards":[{"name":"open-skydive-virtual-input","active_keymap":"German"}]}"#;
-        assert_eq!(layout_is_us(GERMAN, "open-skydive-virtual-input"), Some(false));
+            r#"{"keyboards":[{"name":"varvis-virtual-input","active_keymap":"German"}]}"#;
+        assert_eq!(layout_is_us(GERMAN, "varvis-virtual-input"), Some(false));
         // Not listed, or not parseable: cannot tell.
         assert_eq!(layout_is_us(US, "some-other-keyboard"), None);
-        assert_eq!(layout_is_us("not json", "open-skydive-virtual-input"), None);
+        assert_eq!(layout_is_us("not json", "varvis-virtual-input"), None);
     }
 
     #[test]

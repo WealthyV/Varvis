@@ -360,7 +360,7 @@ end run"
             )
         } else if msg.contains("-1743") || msg.contains("Not authorized") {
             (
-                "Open Skydive isn't allowed to control it (System Settings > Privacy & Security > Automation)",
+                "Varvis isn't allowed to control it (System Settings > Privacy & Security > Automation)",
                 Duration::from_secs(600),
             )
         } else {

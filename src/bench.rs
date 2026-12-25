@@ -4,11 +4,11 @@
 //! shown → click), next to the published numbers (screenshot loop: 12.1/min,
 //! 4,507 ms; Skydive: 213/min, 271 ms and 322/min, 178 ms).
 //!
-//! * `open-skydive --reaction-test [--seconds 60]` opens the test window for a
+//! * `varvis --reaction-test [--seconds 60]` opens the test window for a
 //!   person or an agent. The clock starts with the first click on the
 //!   square. Results go to stdout as one JSON line and to
 //!   `<data dir>/bench/reaction-<timestamp>.json`.
-//! * `open-skydive --bench-reflex [--seconds 30]` runs the test window as a
+//! * `varvis --bench-reflex [--seconds 30]` runs the test window as a
 //!   subprocess and plays it with the local reflex engine (no model), then
 //!   prints both sides' measurements. Needs Screen Recording and
 //!   Accessibility permission for the terminal running it.
@@ -390,8 +390,8 @@ impl eframe::App for ReactionApp {
 
 fn run_window(o: Opts) -> Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Open Skydive · Reaction test")
-        .with_app_id("open-skydive-reaction-test")
+        .with_title("Varvis · Reaction test")
+        .with_app_id("varvis-reaction-test")
         .with_inner_size(vec2(WIN_W, WIN_H))
         .with_resizable(false)
         .with_active(true);
@@ -403,7 +403,7 @@ fn run_window(o: Opts) -> Result<()> {
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let app = ReactionApp::new(o.seconds, o.auto);
-    eframe::run_native("Open Skydive Reaction Test", options, Box::new(move |_| Ok(Box::new(app))))
+    eframe::run_native("Varvis Reaction Test", options, Box::new(move |_| Ok(Box::new(app))))
         .map_err(|e| anyhow!("reaction test window: {e}"))
 }
 
@@ -456,7 +456,7 @@ fn bench_reflex(seconds: f64) -> Result<()> {
     for (name, c, r) in REFERENCE {
         println!("  {name:<18} {c:>7.1} {r:>8.0}");
     }
-    println!("  {:<18} {cpm:>7.1} {avg:>8.0}", "Open Skydive reflex");
+    println!("  {:<18} {cpm:>7.1} {avg:>8.0}", "Varvis reflex");
     let pass = cpm >= 300.0 && avg < 180.0;
     println!(
         "\ntarget ≥300 clicks/min and <180 ms: {}",

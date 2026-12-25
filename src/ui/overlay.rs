@@ -1,5 +1,6 @@
 //! The transparent, click-through layer above the whole screen.
 
+use crate::i18n::{tr, trf};
 use super::icons;
 use crate::config::parse_hex_color;
 use crate::shared::{Mark, Shared, Status};
@@ -79,7 +80,7 @@ pub fn paint(p: &Painter, origin: Pos2, screen: Vec2, shared: &Shared, st: &mut 
     let running = shared.running.load(Ordering::SeqCst);
     let full = Rect::from_min_size(pos2(-origin.x, -origin.y), screen);
 
-    // 1. Edge glow while Open Skydive is in control.
+    // 1. Edge glow while Varvis is in control.
     if running && !matches!(status, Status::Paused) {
         let pulse = 0.75 + 0.25 * (t * 2.2).sin();
         let glow = if matches!(status, Status::Review(_)) {
@@ -242,8 +243,8 @@ pub fn paint(p: &Painter, origin: Pos2, screen: Vec2, shared: &Shared, st: &mut 
         }
         let label = match &status {
             Status::Acting(s) => Some(s.clone()),
-            Status::Thinking => Some("Thinking…".to_string()),
-            Status::Review(r) => Some(format!("Review: {}", r.reason)),
+            Status::Thinking => Some(tr("Thinking…").to_string()),
+            Status::Review(r) => Some(trf("Review: {}", &[&r.reason])),
             _ => None,
         };
         if let Some(l) = label {

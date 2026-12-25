@@ -1,7 +1,7 @@
 //! A timing line per action, like freefall's latency clocks: what ran, how
 //! (an Accessibility press or the pointer), how long it took and how it
 //! ended. Appended to `timings.jsonl` in the data folder;
-//! `open-skydive --timings` prints p50/p90 per tool.
+//! `varvis --timings` prints p50/p90 per tool.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;

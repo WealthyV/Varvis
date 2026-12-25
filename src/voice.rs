@@ -2,7 +2,7 @@
 //!
 //! The microphone is recorded continuously while listening. A segmenter cuts
 //! the audio at natural pauses and each phrase is transcribed and sent to the
-//! agent right away, so Open Skydive starts on the first part of a request while
+//! agent right away, so Varvis starts on the first part of a request while
 //! you are still describing the rest, and later phrases arrive as live
 //! direction mid-task.
 
@@ -81,7 +81,7 @@ impl Voice {
             self.stop();
         } else if let Err(e) = self.start() {
             self.shared
-                .push_feed(crate::shared::FeedKind::Error, format!("Microphone: {e:#}"));
+                .push_feed(crate::shared::FeedKind::Error, crate::i18n::trf("Microphone: {}", &[&format!("{:#}", e)]));
         }
     }
 
@@ -159,8 +159,8 @@ impl Voice {
         // With a realtime model set up, the microphone opens a live call:
         // audio and screen video stream straight to the model.
         let rt = self.shared.config.read().realtime.clone();
-        log::info!("microphone on (live call: {})", rt.enabled && rt.api_key().is_some());
-        if rt.enabled && rt.api_key().is_some() {
+        log::info!("microphone on (live call: {})", rt.ready());
+        if rt.ready() {
             self.live_requested = true;
             let _ = self.agent.send(AgentCmd::Live(true));
         }
@@ -245,7 +245,7 @@ fn segmenter(
         match system::Recognizer::new(cfg.language.as_deref()) {
             Ok(r) => Some(r),
             Err(e) => {
-                shared.push_feed(crate::shared::FeedKind::Error, format!("Microphone: {e:#}"));
+                shared.push_feed(crate::shared::FeedKind::Error, crate::i18n::trf("Microphone: {}", &[&format!("{:#}", e)]));
                 None
             }
         }
@@ -298,6 +298,7 @@ fn segmenter(
         // if the user talks over the model (see the barge-in below).
         let tap = shared.mic_tap.lock().clone();
         match &tap {
+            Some(_) if crate::speech::echo_free() => held.clear(),
             Some(tap) if len > before => {
                 if crate::speech::live_audible() {
                     held.extend(&audio[before..len]);
@@ -376,7 +377,8 @@ fn segmenter(
                     set_partial(&partial);
                     // Talking over the agent cuts it off at once.
                     if shared.live.load(Ordering::SeqCst) {
-                        if crate::speech::live_audible()
+                        if !crate::speech::echo_free()
+                            && crate::speech::live_audible()
                             && let Some(mine) = crate::speech::interruption_with(&recent_words(&partial, 8), 3)
                             && let Some(tap) = &tap
                         {
@@ -540,7 +542,7 @@ fn transcriber(
     if cfg.engine == SpeechEngine::System
         && let Err(e) = system::authorize()
     {
-        shared.push_feed(crate::shared::FeedKind::Error, format!("Microphone: {e:#}"));
+        shared.push_feed(crate::shared::FeedKind::Error, crate::i18n::trf("Microphone: {}", &[&format!("{:#}", e)]));
         return;
     }
     /// Marks a phrase handled however its transcription ends.
@@ -561,8 +563,26 @@ fn transcriber(
                 SpeechEngine::Api => transcribe(&http, &cfg, &seg, rate),
             },
         };
-        // In a live session the model hears the audio itself.
+        // In a live session the model hears the audio itself. But "stop" and
+        // "wait" must work even when it makes nothing of a single short word.
         if shared.live.load(Ordering::SeqCst) {
+            if let Ok(t) = &result
+                && shared.config.read().realtime.full_duplex()
+                && !crate::speech::is_echo(t)
+            {
+                match crate::intent::classify(t, false, false) {
+                    Some(crate::intent::Intent::Stop) => {
+                        log::info!("heard here: stop ({t:?})");
+                        shared.request_stop();
+                    }
+                    Some(crate::intent::Intent::Pause) => {
+                        log::info!("heard here: wait ({t:?})");
+                        shared.voice_paused.store(true, Ordering::SeqCst);
+                        shared.set_status(Status::Paused);
+                    }
+                    _ => {}
+                }
+            }
             continue;
         }
         match result {
@@ -621,12 +641,12 @@ fn transcriber(
                 let dcfg = shared.config.read().decider.clone();
                 if !shared.running.load(Ordering::SeqCst)
                     && !crate::intent::wants_computer(&t)
-                    && !t.to_lowercase().contains("skydive")
+                    && !t.to_lowercase().contains("varvis")
                     && let Some(dcfg) = dcfg
                     && crate::decider::addressed(&dcfg, &t).is_some_and(|p| p < crate::decider::NOT_ADDRESSED)
                 {
                     log::info!("voice: not taken as meant for me: {t:?}");
-                    shared.push_feed(crate::shared::FeedKind::System, format!("Heard \u{201c}{t}\u{201d}, not taken as meant for me."));
+                    shared.push_feed(crate::shared::FeedKind::System, crate::i18n::trf("Heard \u{201c}{}\u{201d}, not taken as meant for me.", &[&t]));
                     continue;
                 }
                 let to_chat = shared.voice_to_chat.load(Ordering::SeqCst)
@@ -635,7 +655,7 @@ fn transcriber(
                     && !shared.task_ended_within(60.0);
                 let _ = agent.send(if to_chat { AgentCmd::Chat(t) } else { AgentCmd::Message(t) });
             }
-            Err(e) => shared.push_feed(crate::shared::FeedKind::Error, format!("Transcription: {e:#}")),
+            Err(e) => shared.push_feed(crate::shared::FeedKind::Error, crate::i18n::trf("Transcription: {}", &[&format!("{:#}", e)])),
         }
     }
 }
@@ -854,7 +874,7 @@ mod system {
         }
     }
 
-    const TURN_ON: &str = "Speech Recognition is off for Open Skydive. Turn it on in System \
+    const TURN_ON: &str = "Speech Recognition is off for Varvis. Turn it on in System \
         Settings → Privacy & Security → Speech Recognition.";
 
     /// Asking for permission without a usage description in Info.plist

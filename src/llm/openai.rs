@@ -212,8 +212,8 @@ impl ChatModel for OpenAiCompatible {
         }
         if self.cfg.base_url.contains("openrouter.ai") {
             rb = rb
-                .header("X-Title", "Open Skydive")
-                .header("HTTP-Referer", "https://github.com/open-skydive/open-skydive");
+                .header("X-Title", "Varvis")
+                .header("HTTP-Referer", "https://github.com/varvis/varvis");
         }
         let resp = rb.send()?;
         if !resp.status().is_success() {

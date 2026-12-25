@@ -1,4 +1,4 @@
-//! User configuration, loaded from `<config dir>/open-skydive/config.toml`.
+//! User configuration, loaded from `<config dir>/varvis/config.toml`.
 //! Every field has a default, so a partial file is fine. The file is created
 //! with defaults on first run.
 
@@ -48,7 +48,7 @@ pub struct ModelConfig {
     pub api_key_env: String,
     /// The key itself. Prefer `api_key_env` or `api_key_file`.
     pub api_key: Option<String>,
-    /// A file that holds the key (for example `~/.config/open-skydive/nebius.key`).
+    /// A file that holds the key (for example `~/.config/varvis/nebius.key`).
     /// Works however the app is started, unlike environment variables, which
     /// apps opened from Finder or the Dock don't get.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -409,7 +409,7 @@ pub enum TerminalGuard {
 pub struct BehaviorConfig {
     pub speed: SpeedTier,
     pub mouse_speed: MouseSpeed,
-    /// How long Open Skydive waits for your review before a sensitive action
+    /// How long Varvis waits for your review before a sensitive action
     /// (sending a message, deleting files permanently, purchases).
     pub review_seconds: f32,
     /// Sending, posting, paying and permanent deletes wait for an explicit
@@ -441,7 +441,7 @@ pub struct BehaviorConfig {
     /// Guide mode: show each step on screen (circle it, say it) and let
     /// the user do it; nothing is clicked, typed or opened.
     pub guide_mode: bool,
-    /// Take tasks from other apps on this Mac through `open-skydive --mcp`
+    /// Take tasks from other apps on this Mac through `varvis --mcp`
     /// (a local socket only this user can open).
     pub allow_other_apps: bool,
 }
@@ -564,7 +564,7 @@ pub struct Config {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhoneConfig {
-    /// Off by default: the page shows the screen and can click and type.
+    /// Off by default: the page shows the screen.
     pub enabled: bool,
     /// Served on 127.0.0.1 at this port (`tailscale serve` reaches it).
     pub port: u16,
@@ -576,11 +576,14 @@ pub struct PhoneConfig {
     pub token: Option<String>,
     /// What opens the page: your Tailscale sign-in, the secret key, or both.
     pub access: PhoneAccess,
+    /// Taps and typing on the page click and type on the Mac. Off: the phone
+    /// is a screen, and only Varvis acts.
+    pub direct_control: bool,
 }
 
 impl Default for PhoneConfig {
     fn default() -> Self {
-        Self { enabled: false, port: 8787, on_network: false, token: None, access: PhoneAccess::default() }
+        Self { enabled: false, port: 8787, on_network: false, token: None, access: PhoneAccess::default(), direct_control: false }
     }
 }
 
@@ -627,6 +630,29 @@ pub enum RealtimeProvider {
     Gemini,
     /// OpenAI Realtime API.
     OpenAi,
+    /// The GPT Live protocol, on the server in `endpoint`.
+    Live,
+    /// The WealthyV platform: listens and talks at the same time.
+    #[serde(rename = "wealthyv")]
+    WealthyV,
+}
+
+impl RealtimeProvider {
+    /// It speaks the GPT Live protocol: no turns, and it hears the user
+    /// while it talks (see `agent/duplex.rs`).
+    pub fn full_duplex(self) -> bool {
+        matches!(self, RealtimeProvider::Live | RealtimeProvider::WealthyV)
+    }
+
+    /// The environment variable its key is read from.
+    pub fn key_env(self) -> &'static str {
+        match self {
+            RealtimeProvider::Gemini => "GEMINI_API_KEY",
+            RealtimeProvider::OpenAi => "OPENAI_API_KEY",
+            RealtimeProvider::Live => "LIVE_API_KEY",
+            RealtimeProvider::WealthyV => "WEALTHYV_API_KEY",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -634,6 +660,14 @@ pub enum RealtimeProvider {
 pub struct RealtimeConfig {
     pub enabled: bool,
     pub provider: RealtimeProvider,
+    /// `live` only: the server's address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    /// `live` only: the model that calls the tools; `model` when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegate: Option<String>,
+    /// Full duplex only: the name under which the server lets this app sign in.
+    pub app: String,
     /// Model id; defaults per provider (see `crate::realtime`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -653,6 +687,8 @@ pub struct RealtimeConfig {
     pub language: Option<String>,
     /// Screen frames per second sent to the model (providers cap this).
     pub frames_per_second: f32,
+    /// Full duplex: the microphone was left on, so it is on after a restart.
+    pub mic_on: bool,
 }
 
 impl Default for RealtimeConfig {
@@ -660,25 +696,33 @@ impl Default for RealtimeConfig {
         Self {
             enabled: false,
             provider: RealtimeProvider::Gemini,
+            endpoint: None,
+            app: "varvis".into(),
+            delegate: None,
             model: None,
             api_key_env: None,
             api_key_file: None,
             voice: None,
             language: None,
             frames_per_second: 1.0,
+            mic_on: false,
         }
     }
 }
 
 impl RealtimeConfig {
+    /// Set up, turned on, and full duplex: typing goes to this model too.
+    pub fn full_duplex(&self) -> bool {
+        self.provider.full_duplex() && self.ready()
+    }
+
+    /// Set up and turned on.
+    pub fn ready(&self) -> bool {
+        self.enabled && self.api_key().is_some()
+    }
+
     pub fn api_key(&self) -> Option<String> {
-        let env = self.api_key_env.clone().unwrap_or_else(|| {
-            match self.provider {
-                RealtimeProvider::Gemini => "GEMINI_API_KEY",
-                RealtimeProvider::OpenAi => "OPENAI_API_KEY",
-            }
-            .to_string()
-        });
+        let env = self.api_key_env.clone().unwrap_or_else(|| self.provider.key_env().to_string());
         key_from(&None, &env, &self.api_key_file)
     }
 }
@@ -739,21 +783,21 @@ impl Default for McpServerConfig {
 
 impl Config {
     pub fn dir() -> PathBuf {
-        if let Ok(p) = std::env::var("OPEN_SKYDIVE_CONFIG_DIR") {
+        if let Ok(p) = std::env::var("VARVIS_CONFIG_DIR") {
             return PathBuf::from(p);
         }
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("open-skydive")
+            .join("varvis")
     }
 
     pub fn data_dir() -> PathBuf {
-        if let Ok(p) = std::env::var("OPEN_SKYDIVE_DATA_DIR") {
+        if let Ok(p) = std::env::var("VARVIS_DATA_DIR") {
             return PathBuf::from(p);
         }
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("open-skydive")
+            .join("varvis")
     }
 
     pub fn path() -> PathBuf {
@@ -761,7 +805,7 @@ impl Config {
     }
 
     /// Load from disk (creating the file with defaults if missing), then
-    /// apply `OPEN_SKYDIVE_*` environment overrides.
+    /// apply `VARVIS_*` environment overrides.
     pub fn load() -> Result<Self> {
         let path = Self::path();
         let mut cfg = if path.exists() {
@@ -803,20 +847,20 @@ impl Config {
     }
 
     fn apply_env(&mut self) {
-        if let Ok(v) = std::env::var("OPEN_SKYDIVE_BASE_URL") {
+        if let Ok(v) = std::env::var("VARVIS_BASE_URL") {
             self.model.base_url = v;
         }
-        if let Ok(v) = std::env::var("OPEN_SKYDIVE_MODEL") {
+        if let Ok(v) = std::env::var("VARVIS_MODEL") {
             self.model.name = v;
         }
-        if let Ok(v) = std::env::var("OPEN_SKYDIVE_API_KEY") {
+        if let Ok(v) = std::env::var("VARVIS_API_KEY") {
             self.model.api_key = Some(v);
         }
-        if let Ok(v) = std::env::var("OPEN_SKYDIVE_PROVIDER") {
+        if let Ok(v) = std::env::var("VARVIS_PROVIDER") {
             match v.as_str() {
                 "anthropic" => self.model.provider = Provider::Anthropic,
                 "openai" => self.model.provider = Provider::Openai,
-                _ => log::warn!("unknown OPEN_SKYDIVE_PROVIDER {v}"),
+                _ => log::warn!("unknown VARVIS_PROVIDER {v}"),
             }
         }
     }
@@ -982,12 +1026,12 @@ mod tests {
         let path = dir.join("k.key");
         std::fs::write(&path, "  secret-123\n").unwrap();
         let m = ModelConfig {
-            api_key_env: "OPEN_SKYDIVE_TEST_UNSET_VAR".into(),
+            api_key_env: "VARVIS_TEST_UNSET_VAR".into(),
             api_key_file: Some(path.display().to_string()),
             ..ModelConfig::default()
         };
         assert_eq!(m.api_key().as_deref(), Some("secret-123"));
-        let none = ModelConfig { api_key_env: "OPEN_SKYDIVE_TEST_UNSET_VAR".into(), ..ModelConfig::default() };
+        let none = ModelConfig { api_key_env: "VARVIS_TEST_UNSET_VAR".into(), ..ModelConfig::default() };
         assert_eq!(none.api_key(), None);
         std::fs::remove_dir_all(dir).ok();
     }

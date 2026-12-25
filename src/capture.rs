@@ -2,7 +2,7 @@
 //!
 //! While a session is active a background thread records the main display
 //! continuously (ScreenCaptureKit on macOS via `xcap`'s video recorder, with
-//! Open Skydive's own windows excluded), scales each frame and encodes it as JPEG
+//! Varvis's own windows excluded), scales each frame and encodes it as JPEG
 //! straight away. The agent never "requests a screenshot": it takes whatever
 //! frames the feed already has, so a turn starts the moment the model is
 //! ready, and it gets several frames over time so it can see motion
@@ -333,6 +333,13 @@ impl LiveFeed {
 
     pub(crate) fn primary_monitor() -> anyhow::Result<xcap::Monitor> {
         let monitors = xcap::Monitor::all()?;
+        // A call may be working on another display (see `screens.rs`).
+        if let Some(id) = crate::screens::other_id() {
+            match monitors.iter().find(|m| m.id().ok() == Some(id)) {
+                Some(m) => return Ok(m.clone()),
+                None => crate::screens::reset(), // unplugged
+            }
+        }
         let mut primary = None;
         for m in &monitors {
             if m.is_primary().unwrap_or(false) {
@@ -350,6 +357,7 @@ impl LiveFeed {
         use xcap::{OutputSize, VideoRecorderOptions};
         let monitor = Self::primary_monitor()?;
         let id = monitor.id().ok();
+        let worked_on = crate::screens::other_id();
         let fps = self.shared.config.read().capture.fps.max(1);
         let opts = VideoRecorderOptions::default()
             .fps(fps)
@@ -364,12 +372,12 @@ impl LiveFeed {
         let started = Instant::now();
         let mut checked = Instant::now();
         while self.wanted() {
-            if checked.elapsed() > Duration::from_secs(2) {
+            if checked.elapsed() > Duration::from_secs(2) || crate::screens::other_id() != worked_on {
                 checked = Instant::now();
                 if Self::main_display_moved(id) {
                     // Keep the last frames: the phone and the call see no gap.
                     let _ = recorder.stop();
-                    log::info!("live feed: the main display changed, following it");
+                    log::info!("live feed: another display now, following it");
                     return Ok(());
                 }
             }
@@ -445,9 +453,7 @@ impl LiveFeed {
                     return;
                 }
                 Err(e) => {
-                    self.shared.notice(format!(
-                        "Screen capture failed: {e}. Grant Screen Recording permission."
-                    ));
+                    self.shared.notice(crate::i18n::trf("Screen capture failed: {}. Grant Screen Recording permission.", &[&e]));
                     std::thread::sleep(Duration::from_secs(1));
                 }
             }
@@ -579,7 +585,7 @@ impl LiveFeed {
 /// The main display as one frame. On Hyprland, `grim` grabs the input
 /// backend's target monitor and there is no xcap fallback: the portal capture
 /// takes seconds per frame there and returns a wrongly cropped, offset image.
-/// Open Skydive's own windows (bar, chat window) are blanked from the frame
+/// Varvis's own windows (bar, chat window) are blanked from the frame
 /// on Hyprland, except the full-screen overlay. Everywhere else, xcap's
 /// primary monitor.
 pub fn grab_main() -> anyhow::Result<RgbaImage> {
@@ -645,7 +651,7 @@ pub mod private {
     static CACHE: Mutex<Cache> = Mutex::new(Cache { at: None, keep: Vec::new(), screen_w: 0.0, app: None });
 
     /// What to keep: the front app's windows and the menu bar (screen
-    /// points), refreshed twice a second. While Open Skydive itself is in
+    /// points), refreshed twice a second. While Varvis itself is in
     /// front, the app before it is kept.
     fn keep() -> (Vec<Rect>, f64) {
         let mut c = CACHE.lock();
@@ -653,7 +659,7 @@ pub mod private {
             return (c.keep.clone(), c.screen_w);
         }
         c.at = Some(Instant::now());
-        let front = crate::apps::front().filter(|a| !crate::apps::same_app(a, "Open Skydive"));
+        let front = crate::apps::front().filter(|a| !crate::apps::same_app(a, "Varvis"));
         if front.is_some() {
             c.app = front;
         }
@@ -782,7 +788,7 @@ enum FastSource {
 /// A dedicated high-frame-rate capture of (part of) the main display,
 /// separate from the [`LiveFeed`] the model sees: no scaling, no JPEG, no
 /// history, just the newest raw frame as soon as the compositor has it.
-/// Open Skydive's own windows (bar, overlay, ripples) are excluded and the
+/// Varvis's own windows (bar, overlay, ripples) are excluded and the
 /// cursor is not drawn, so neither can hide or fake a target.
 pub struct FastStream {
     source: FastSource,

@@ -126,7 +126,7 @@ mod mac {
                 let desc: Retained<AnyObject> = msg_send![desc_c, new];
                 let queue = dispatch_get_global_queue(0, 0);
                 let _: () = msg_send![&*desc, setDispatchQueue: queue];
-                let _: () = msg_send![&*desc, setName: &*NSString::from_str("Open Skydive (lid closed)")];
+                let _: () = msg_send![&*desc, setName: &*NSString::from_str("Varvis (lid closed)")];
                 let _: () = msg_send![&*desc, setMaxPixelsWide: width * 2];
                 let _: () = msg_send![&*desc, setMaxPixelsHigh: height * 2];
                 // About a 15-inch panel: the size macOS reports, not the pixels.

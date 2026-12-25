@@ -7,9 +7,9 @@
 # them. It is only trusted on this Mac and is not for distribution.
 #
 # Remove it any time with:
-#   security delete-identity -c "Open Skydive Local Signing"
+#   security delete-identity -c "Varvis Local Signing"
 set -euo pipefail
-NAME="Open Skydive Local Signing"
+NAME="Varvis Local Signing"
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
 if security find-certificate -c "$NAME" "$KEYCHAIN" >/dev/null 2>&1; then
@@ -34,6 +34,6 @@ CNF
 /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
   -keyout "$TMP/key.pem" -out "$TMP/cert.pem" -config "$TMP/req.cnf" 2>/dev/null
 /usr/bin/openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
-  -name "$NAME" -out "$TMP/id.p12" -passout pass:open-skydive 2>/dev/null
-security import "$TMP/id.p12" -k "$KEYCHAIN" -P open-skydive -T /usr/bin/codesign >/dev/null
+  -name "$NAME" -out "$TMP/id.p12" -passout pass:varvis 2>/dev/null
+security import "$TMP/id.p12" -k "$KEYCHAIN" -P varvis -T /usr/bin/codesign >/dev/null
 echo "Created $NAME"

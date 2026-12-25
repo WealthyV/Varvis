@@ -25,11 +25,11 @@ const MAX_SCRIPT: usize = 60_000;
 /// Lines of Blender's output sent back on an error.
 const ERROR_LINES: usize = 25;
 /// Marks the footer's one line of results in Blender's output.
-const SUMMARY_TAG: &str = "SKYDIVE_SUMMARY ";
+const SUMMARY_TAG: &str = "VARVIS_SUMMARY ";
 
 /// The Blender program, if installed.
 pub fn binary() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("OPEN_SKYDIVE_BLENDER") {
+    if let Ok(p) = std::env::var("VARVIS_BLENDER") {
         let p = PathBuf::from(p);
         return p.is_file().then_some(p);
     }
@@ -170,7 +170,7 @@ bpy.ops.wm.save_as_mainfile(filepath={BLEND})
 def _sky_dims(o):
     d = o.dimensions
     return f"{d.x:.2f}x{d.y:.2f}x{d.z:.2f}"
-print("SKYDIVE_SUMMARY " + json.dumps({
+print("VARVIS_SUMMARY " + json.dumps({
     "objects": len(_sky_vis),
     "size": [round(v, 2) for v in (_sky_hi - _sky_lo)],
     "parts": [f"{o.name} ({o.type.lower()}, {_sky_dims(o)})" for o in _sky_vis[:40]],
@@ -210,13 +210,13 @@ fn file_stem(title: &str) -> String {
 
 /// Where saved models go: a folder the user can find.
 pub fn out_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("OPEN_SKYDIVE_BLENDER_DIR") {
+    if let Ok(p) = std::env::var("VARVIS_BLENDER_DIR") {
         return PathBuf::from(p);
     }
     dirs::document_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("Open Skydive")
+        .join("Varvis")
         .join("Blender")
 }
 
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn summary_reads_the_footer() {
-        let out = "noise\nSKYDIVE_SUMMARY {\"objects\": 2, \"size\": [1.0, 1.0, 2.5], \
+        let out = "noise\nVARVIS_SUMMARY {\"objects\": 2, \"size\": [1.0, 1.0, 2.5], \
             \"parts\": [\"Head (mesh, 1.00x1.00x1.00)\", \"Body (mesh, 1.00x1.00x1.50)\"], \"materials\": [\"Skin\"]}\n";
         assert_eq!(
             summary_from(out).unwrap(),
@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn builds_in_real_blender() {
         let Some(blender) = binary() else { return };
-        let dir = std::env::temp_dir().join(format!("skydive-blender-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("varvis-blender-test-{}", std::process::id()));
         let built = build(&blender, GOOD, "test head", &dir).expect("good script builds");
         assert!(built.blend.is_file());
         assert!(built.summary.starts_with("1 object"), "{}", built.summary);
@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn the_skill_example_builds_a_character() {
         let Some(blender) = binary() else { return };
-        let dir = std::env::temp_dir().join(format!("skydive-blender-example-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("varvis-blender-example-{}", std::process::id()));
         let built = build(&blender, skill_example(), "hero", &dir).expect("the example builds");
         let n: u32 = built.summary.split(' ').next().unwrap().parse().unwrap();
         assert!(n >= 30, "{}", built.summary);

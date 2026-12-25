@@ -1,10 +1,11 @@
-//! Open Skydive: an open-source, real-time computer-use agent.
+//! Varvis: an open-source, real-time computer-use agent.
 //!
-//! Type or talk; Open Skydive watches a live feed of your screen and operates
+//! Type or talk; Varvis watches a live feed of your screen and operates
 //! the mouse and keyboard while you watch, with an overlay for pointing and
 //! drawing, instant takeover, review pauses before sensitive actions, and
 //! any model you like (local or hosted).
 
+mod account;
 mod advisor;
 mod agent;
 mod apps;
@@ -22,6 +23,7 @@ mod decider;
 mod demo;
 mod guard;
 mod instant;
+mod i18n;
 mod intent;
 mod lessons;
 mod links;
@@ -34,6 +36,7 @@ mod vdisplay;
 mod realtime;
 mod redact;
 mod reflex;
+mod screens;
 mod shared;
 mod skills;
 mod speech;
@@ -49,10 +52,10 @@ mod watch;
 use std::sync::Arc;
 
 const HELP: &str = "\
-Open Skydive: turns words into actions on your computer.
+Varvis: turns words into actions on your computer.
 
 USAGE:
-    open-skydive [OPTIONS]
+    varvis [OPTIONS]
 
 OPTIONS:
     --task <TEXT>     Start working on TEXT right away
@@ -90,20 +93,21 @@ OPTIONS:
                       (the pointer stays put)
     --timings         Print p50/p90 per tool from the actions logged in timings.jsonl
     --mcp             Run an MCP server on stdin/stdout that gives tasks to the running
-                      app (turn on \"Let other apps use Open Skydive\" in Settings)
+                      app (turn on \"Let other apps use Varvis\" in Settings)
     -h, --help        Show this help
     -V, --version     Show the version
 
 ENVIRONMENT:
-    OPEN_SKYDIVE_BASE_URL, OPEN_SKYDIVE_MODEL, OPEN_SKYDIVE_API_KEY, OPEN_SKYDIVE_PROVIDER
+    VARVIS_BASE_URL, VARVIS_MODEL, VARVIS_API_KEY, VARVIS_PROVIDER
                       Override the [model] section
-    OPEN_SKYDIVE_CONFIG_DIR, OPEN_SKYDIVE_DATA_DIR
+    VARVIS_CONFIG_DIR, VARVIS_DATA_DIR
                       Override where config and data live
-    RUST_LOG          Log level (e.g. RUST_LOG=open_skydive=debug)
+    RUST_LOG          Log level (e.g. RUST_LOG=varvis=debug)
 ";
 
 fn main() -> anyhow::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("open_skydive=info"))
+    i18n::init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("varvis=info"))
         .init();
 
     let all: Vec<String> = std::env::args().skip(1).collect();
@@ -122,7 +126,7 @@ fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             "-V" | "--version" => {
-                println!("open-skydive {}", env!("CARGO_PKG_VERSION"));
+                println!("varvis {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             "--config-path" => {
@@ -132,6 +136,17 @@ fn main() -> anyhow::Result<()> {
             "--print-config" => {
                 let cfg = config::Config::load()?;
                 println!("{}", toml::to_string_pretty(&cfg)?);
+                return Ok(());
+            }
+            "--sign-in" => {
+                // For the live server, from a terminal or another device's browser.
+                let mut cfg = config::Config::load()?;
+                let endpoint = cfg.realtime.endpoint.clone().unwrap_or_default();
+                let login = account::begin(&endpoint, &cfg.realtime.app, "Mac")?;
+                println!("Open {} and confirm the code {}", login.verification_url, login.user_code);
+                cfg.realtime.api_key_file = Some(ui::settings::write_key_file(&endpoint, &account::finish(&endpoint, &login)?)?);
+                cfg.save()?;
+                println!("Signed in.");
                 return Ok(());
             }
             "--task" => task = args.next(),
@@ -329,8 +344,8 @@ fn main() -> anyhow::Result<()> {
     let usage = Arc::new(usage::Usage::load());
     if !demo && !capture::LiveFeed::screen_access(true) {
         shared.notice(
-            "Screen Recording is off for Open Skydive. Turn it on in System Settings → \
-             Privacy & Security → Screen Recording, then reopen the app.",
+            crate::i18n::tr("Screen Recording is off for Varvis. Turn it on in System Settings → \
+             Privacy & Security → Screen Recording, then reopen the app."),
         );
     }
     log::info!("accessibility: trusted={}", ax::trusted());

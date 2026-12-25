@@ -3,6 +3,7 @@
 //! be pasted and is written to a private key file (`0600`) that the config
 //! points to with `api_key_file`.
 
+use crate::i18n::{tr, trf};
 use super::theme::{body, Palette};
 use super::{host_of, open_path, pill, section, segmented, shortcut_hint, SETTINGS_SHORTCUT};
 use crate::config::{
@@ -47,6 +48,8 @@ pub struct SettingsPage {
     mcp_form: McpForm,
     /// "Paste a new key" for the realtime provider.
     rt_key: String,
+    /// Signing in to a live server, while it runs off the UI thread.
+    sign_in: Arc<parking_lot::Mutex<SignIn>>,
     /// "Paste a new key" for the decider, and its connection check.
     jev_key: String,
     jev_test: Arc<parking_lot::Mutex<Option<Result<String, String>>>>,
@@ -54,6 +57,32 @@ pub struct SettingsPage {
     /// the result of the last switch (runs off the UI thread: macOS asks
     /// for a password).
     lid: Arc<parking_lot::Mutex<LidState>>,
+}
+
+#[derive(Default)]
+enum SignIn {
+    #[default]
+    Idle,
+    /// The code to confirm in the browser, once there is one.
+    Waiting(Option<(String, String)>),
+    /// Where the token was written, or what went wrong.
+    Ended(Result<String, String>),
+}
+
+fn sign_in(endpoint: String, app: String, state: Arc<parking_lot::Mutex<SignIn>>, ctx: egui::Context) {
+    *state.lock() = SignIn::Waiting(None);
+    std::thread::spawn(move || {
+        let run = || -> anyhow::Result<String> {
+            let login = crate::account::begin(&endpoint, &app, "Mac")?;
+            *state.lock() = SignIn::Waiting(Some((login.user_code.clone(), login.verification_url.clone())));
+            ctx.open_url(egui::OpenUrl::new_tab(&login.verification_url));
+            ctx.request_repaint();
+            write_key_file(&endpoint, &crate::account::finish(&endpoint, &login)?)
+        };
+        let result = run().map_err(|e| format!("{e:#}"));
+        *state.lock() = SignIn::Ended(result);
+        ctx.request_repaint();
+    });
 }
 
 #[derive(Default)]
@@ -110,6 +139,7 @@ impl SettingsPage {
             confirm_delete: None,
             mcp_form: McpForm::default(),
             rt_key: String::new(),
+            sign_in: Default::default(),
             jev_key: String::new(),
             jev_test: Default::default(),
             lid: Arc::new(parking_lot::Mutex::new(LidState { on: Some(crate::awake::lid_mode()), ..Default::default() })),
@@ -143,10 +173,10 @@ impl SettingsPage {
                 column(ui, |ui| {
                     ui.add_space(18.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Settings").size(24.0).color(pal.text).variation("wght", 600.0));
+                        ui.label(RichText::new(tr("Settings")).size(24.0).color(pal.text).variation("wght", 600.0));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if pill(ui, pal, "Done", false)
-                                .on_hover_text(shortcut_hint(ui.ctx(), "Close settings", &SETTINGS_SHORTCUT))
+                            if pill(ui, pal, tr("Done"), false)
+                                .on_hover_text(shortcut_hint(ui.ctx(), tr("Close settings"), &SETTINGS_SHORTCUT))
                                 .clicked()
                             {
                                 close = true;
@@ -177,7 +207,7 @@ impl SettingsPage {
                 let dirty = self.dirty();
                 let save = ui.add_enabled(
                     dirty,
-                    egui::Button::new(RichText::new("Save").size(13.5).color(if dirty { pal.on_primary } else { pal.muted }))
+                    egui::Button::new(RichText::new(tr("Save")).size(13.5).color(if dirty { pal.on_primary } else { pal.muted }))
                         .fill(if dirty { pal.primary } else { pal.raised })
                         .corner_radius(CornerRadius::same(16))
                         .min_size(vec2(72.0, 30.0)),
@@ -188,7 +218,7 @@ impl SettingsPage {
                 if ui
                     .add_enabled(
                         dirty,
-                        egui::Button::new(RichText::new("Revert").size(13.5).color(pal.text))
+                        egui::Button::new(RichText::new(tr("Revert")).size(13.5).color(pal.text))
                             .fill(pal.raised)
                             .stroke(Stroke::new(1.0, pal.surface_stroke))
                             .corner_radius(CornerRadius::same(16))
@@ -198,22 +228,22 @@ impl SettingsPage {
                 {
                     self.draft = shared.config.read().clone();
                     self.baseline = snapshot(&self.draft);
-                    self.status = Some(("Changes discarded.".into(), true));
+                    self.status = Some((tr("Changes discarded.").into(), true));
                 }
                 match &self.status {
                     Some((msg, ok)) => {
                         ui.label(RichText::new(msg).size(12.5).color(if *ok { pal.muted } else { pal.danger }));
                     }
                     None if dirty => {
-                        ui.label(RichText::new("Unsaved changes").size(12.5).color(pal.warn));
+                        ui.label(RichText::new(tr("Unsaved changes")).size(12.5).color(pal.warn));
                     }
                     None => {}
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if pill(ui, pal, "Transcripts", false).clicked() {
+                    if pill(ui, pal, tr("Transcripts"), false).clicked() {
                         open_path(&Config::data_dir().join("transcripts"));
                     }
-                    if pill(ui, pal, "Open config file", false)
+                    if pill(ui, pal, tr("Open config file"), false)
                         .on_hover_text(Config::path().display().to_string())
                         .clicked()
                     {
@@ -222,7 +252,7 @@ impl SettingsPage {
                 });
             });
         });
-        if self.dirty() && self.status.as_ref().is_some_and(|(m, _)| m == "Saved.") {
+        if self.dirty() && self.status.as_ref().is_some_and(|(m, _)| m == tr("Saved.")) {
             self.status = None;
         }
         close
@@ -238,10 +268,10 @@ impl SettingsPage {
                 *shared.config.write() = self.draft.clone();
                 mcp::Hub::global().sync(&self.draft.mcp.servers);
                 self.baseline = snapshot(&self.draft);
-                self.status = Some(("Saved.".into(), true));
+                self.status = Some((tr("Saved.").into(), true));
                 shared.repaint();
             }
-            Err(e) => self.status = Some((format!("Couldn't save: {e:#}"), false)),
+            Err(e) => self.status = Some((trf("Couldn't save: {}", &[&format!("{:#}", e)]), false)),
         }
     }
 
@@ -250,18 +280,18 @@ impl SettingsPage {
     // ------------------------------------------------------------------
 
     fn model_section(&mut self, ui: &mut Ui, pal: &Palette) {
-        section(ui, pal, "Model");
+        section(ui, pal, tr("Model"));
         card(ui, pal, |ui| {
             let (keys, tests) = (&mut self.new_key, &self.tests);
             let status = &mut self.status;
             model_fields(ui, pal, &mut self.draft.model, "main", &mut keys[0], &tests[0], status);
         });
 
-        section(ui, pal, "Fastest model");
+        section(ui, pal, tr("Fastest model"));
         card(ui, pal, |ui| {
             let mut on = self.draft.fastest_model.is_some();
             if ui
-                .checkbox(&mut on, "Use a separate, faster model when Speed is set to Fastest")
+                .checkbox(&mut on, tr("Use a separate, faster model when Speed is set to Fastest"))
                 .changed()
             {
                 self.draft.fastest_model = on.then(|| self.draft.model.clone());
@@ -272,18 +302,18 @@ impl SettingsPage {
             }
         });
 
-        section(ui, pal, "Eyes");
+        section(ui, pal, tr("Eyes"));
         card(ui, pal, |ui| {
             let mut on = self.draft.eyes.is_some();
             if ui
-                .checkbox(&mut on, "Use a vision model to describe the screen (for text-only models like Hermes)")
+                .checkbox(&mut on, tr("Use a vision model to describe the screen (for text-only models like Hermes)"))
                 .changed()
             {
                 self.draft.eyes = on.then(|| ModelConfig { vision: true, ..self.draft.model.clone() });
             }
             if self.draft.eyes.is_none() && !self.draft.model.vision {
                 ui.label(
-                    RichText::new("The main model can't see images, so it needs an eyes model to use the computer.")
+                    RichText::new(tr("The main model can't see images, so it needs an eyes model to use the computer."))
                         .size(12.5)
                         .color(pal.warn),
                 );
@@ -296,85 +326,85 @@ impl SettingsPage {
     }
 
     fn voice_section(&mut self, ui: &mut Ui, pal: &Palette) {
-        section(ui, pal, "Voice");
+        section(ui, pal, tr("Voice"));
         let v = &mut self.draft.voice;
         card(ui, pal, |ui| {
-            row(ui, pal, "Voice input", |ui| {
-                ui.checkbox(&mut v.enabled, "Enabled");
+            row(ui, pal, tr("Voice input"), |ui| {
+                ui.checkbox(&mut v.enabled, tr("Enabled"));
             });
-            row(ui, pal, "Speech to text", |ui| {
+            row(ui, pal, tr("Speech to text"), |ui| {
                 segmented(
                     ui,
                     pal,
                     &mut v.engine,
                     &[
-                        (SpeechEngine::System, "On this Mac", "The system recognizer, on the device. No key."),
-                        (SpeechEngine::Api, "Server", "An OpenAI-compatible /audio/transcriptions server"),
+                        (SpeechEngine::System, tr("On this Mac"), tr("The system recognizer, on the device. No key.")),
+                        (SpeechEngine::Api, tr("Server"), tr("An OpenAI-compatible /audio/transcriptions server")),
                     ],
                 );
             });
-            row(ui, pal, "Language", |ui| {
-                opt_text(ui, &mut v.language, "System language (e.g. en-US)", 220.0);
+            row(ui, pal, tr("Language"), |ui| {
+                opt_text(ui, &mut v.language, tr("System language (e.g. en-US)"), 220.0);
             });
             if v.engine == SpeechEngine::Api {
-                row(ui, pal, "Server URL", |ui| {
+                row(ui, pal, tr("Server URL"), |ui| {
                     text(ui, &mut v.base_url, "https://api.openai.com/v1", f32::INFINITY);
                 });
-                row(ui, pal, "Model", |ui| {
+                row(ui, pal, tr("Model"), |ui| {
                     text(ui, &mut v.model, crate::config::OPENAI_TRANSCRIBE_MODEL, 260.0);
                 });
-                row(ui, pal, "Key variable", |ui| {
+                row(ui, pal, tr("Key variable"), |ui| {
                     text(ui, &mut v.api_key_env, "OPENAI_API_KEY", 260.0);
                 });
-                row(ui, pal, "Key file", |ui| {
-                    opt_text(ui, &mut v.api_key_file, "~/.config/open-skydive/voice.key", f32::INFINITY);
+                row(ui, pal, tr("Key file"), |ui| {
+                    opt_text(ui, &mut v.api_key_file, "~/.config/varvis/voice.key", f32::INFINITY);
                 });
-                row(ui, pal, "Key", |ui| {
+                row(ui, pal, tr("Key"), |ui| {
                     ui.label(RichText::new(key_source(v.api_key.as_deref(), &v.api_key_env, v.api_key_file.as_deref())).size(12.5).color(pal.muted));
                 });
             }
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut v.early_start, "Start while I'm still talking");
+                ui.checkbox(&mut v.early_start, tr("Start while I'm still talking"));
             });
-            row(ui, pal, "Pause ends phrase", |ui| {
+            row(ui, pal, tr("Pause ends phrase"), |ui| {
                 ui.add(egui::Slider::new(&mut v.pause_seconds, 0.2..=2.0).suffix(" s"));
             });
-            row(ui, pal, "Silence level", |ui| {
+            row(ui, pal, tr("Silence level"), |ui| {
                 ui.add(egui::Slider::new(&mut v.silence_threshold, 0.001..=0.08).logarithmic(true))
-                    .on_hover_text("Microphone level below which audio counts as silence. Raise it in a noisy room.");
+                    .on_hover_text(tr("Microphone level below which audio counts as silence. Raise it in a noisy room."));
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut v.speak_replies, "Read replies aloud");
+                ui.checkbox(&mut v.speak_replies, tr("Read replies aloud"));
             });
             if v.speak_replies {
-                row(ui, pal, "Text to speech", |ui| {
+                row(ui, pal, tr("Text to speech"), |ui| {
                     segmented(
                         ui,
                         pal,
                         &mut v.tts_engine,
                         &[
-                            (SpeechEngine::System, "On this Mac", "System voices, on the device. No key."),
-                            (SpeechEngine::Api, "Server", "An OpenAI-compatible /audio/speech server (Kokoro-FastAPI, LocalAI)"),
+                            (SpeechEngine::System, tr("On this Mac"), tr("System voices, on the device. No key.")),
+                            (SpeechEngine::Api, tr("Server"), tr("An OpenAI-compatible /audio/speech server (Kokoro-FastAPI, LocalAI)")),
                         ],
                     );
                 });
                 let api = v.tts_engine == SpeechEngine::Api;
-                row(ui, pal, "Reply voice", |ui| {
-                    let hint = if api { "af_heart, alloy…" } else { "Best installed (e.g. Zoe (Premium))" };
+                row(ui, pal, tr("Reply voice"), |ui| {
+                    let hint = if api { "af_heart, alloy…" } else { tr("Best installed (e.g. Zoe (Premium))") };
                     opt_text(ui, &mut v.tts_voice, hint, 260.0);
-                    if ui.button("Test").clicked() {
+                    if ui.button(tr("Test")).clicked() {
                         crate::speech::speak(
-                            "Hi! This is how I'll sound when I talk to you.",
+                            tr("Hi! This is how I'll sound when I talk to you."),
                             &crate::speech::Settings::from(v),
                         );
                     }
                 });
                 if api {
-                    row(ui, pal, "Server URL", |ui| {
+                    row(ui, pal, tr("Server URL"), |ui| {
                         let hint = if crate::config::is_openai(&v.base_url) {
                             "http://localhost:8880/v1"
                         } else {
-                            "Same as speech to text"
+                            tr("Same as speech to text")
                         };
                         opt_text(ui, &mut v.tts_base_url, hint, f32::INFINITY);
                     });
@@ -382,26 +412,26 @@ impl SettingsPage {
                         row(ui, pal, "", |ui| {
                             ui.label(
                                 RichText::new(
-                                    "OpenAI shuts down its speech models on January 6, 2027. Use another server, \
-                                     or the voices on this computer.",
+                                    tr("OpenAI shuts down its speech models on January 6, 2027. Use another server, \
+                                     or the voices on this computer."),
                                 )
                                 .size(12.0)
                                 .color(pal.muted),
                             );
                         });
                     }
-                    row(ui, pal, "Model", |ui| {
+                    row(ui, pal, tr("Model"), |ui| {
                         text(ui, &mut v.tts_model, crate::config::DEFAULT_TTS_MODEL, 260.0);
                     });
-                    row(ui, pal, "Key file", |ui| {
-                        opt_text(ui, &mut v.tts_api_key_file, "Same key as speech to text", f32::INFINITY);
+                    row(ui, pal, tr("Key file"), |ui| {
+                        opt_text(ui, &mut v.tts_api_key_file, tr("Same key as speech to text"), f32::INFINITY);
                     });
                 } else {
                     row(ui, pal, "", |ui| {
                         ui.label(
                             RichText::new(
-                                "For a natural voice, add a Premium voice (System Settings → Accessibility → \
-                                 Spoken Content → System voice → Manage Voices), or pick a Siri voice there.",
+                                tr("For a natural voice, add a Premium voice (System Settings → Accessibility → \
+                                 Spoken Content → System voice → Manage Voices), or pick a Siri voice there."),
                             )
                             .size(12.0)
                             .color(pal.muted),
@@ -413,7 +443,7 @@ impl SettingsPage {
     }
 
     fn decider_section(&mut self, ui: &mut Ui, pal: &Palette) {
-        section(ui, pal, "Decision model (Jev)");
+        section(ui, pal, tr("Decision model (Jev)"));
         let status = &mut self.status;
         let new_key = &mut self.jev_key;
         let test = self.jev_test.clone();
@@ -421,7 +451,7 @@ impl SettingsPage {
         card(ui, pal, |ui| {
             let mut on = d.is_some();
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut on, "Settle unsure clicks and check \"done\" with TypeSafe's Jev");
+                ui.checkbox(&mut on, tr("Settle unsure clicks and check \"done\" with TypeSafe's Jev"));
             });
             if on != d.is_some() {
                 *d = on.then(crate::config::DeciderConfig::default);
@@ -429,49 +459,49 @@ impl SettingsPage {
             row(ui, pal, "", |ui| {
                 ui.label(
                     RichText::new(
-                        "Asked only when a click's target is unclear or a task's end isn't confirmed; \
+                        tr("Asked only when a click's target is unclear or a task's end isn't confirmed; \
                          about 0.1 s each. Its answer counts only when it is sure. Screenshots are sent \
-                         only for clicks on things nothing on screen names.",
+                         only for clicks on things nothing on screen names."),
                     )
                     .size(12.0)
                     .color(pal.muted),
                 );
             });
             let Some(c) = d.as_mut() else { return };
-            row(ui, pal, "Endpoint", |ui| {
+            row(ui, pal, tr("Endpoint"), |ui| {
                 text(ui, &mut c.base_url, "https://api.typesafe.ai", 260.0);
             });
-            row(ui, pal, "Model", |ui| {
+            row(ui, pal, tr("Model"), |ui| {
                 text(ui, &mut c.model, "jev-latest", 260.0);
             });
-            row(ui, pal, "Use at confidence", |ui| {
+            row(ui, pal, tr("Use at confidence"), |ui| {
                 ui.add(egui::Slider::new(&mut c.min_confidence, 0.5..=0.95));
             });
-            row(ui, pal, "API key", |ui| {
+            row(ui, pal, tr("API key"), |ui| {
                 let src = key_source(c.api_key.as_deref(), &c.api_key_env, c.api_key_file.as_deref());
                 ui.label(RichText::new(src).size(12.5).color(pal.muted));
             });
-            row(ui, pal, "New key", |ui| {
-                ui.add(egui::TextEdit::singleline(new_key).password(true).hint_text("Paste a key").desired_width(260.0));
-                if ui.add_enabled(!new_key.trim().is_empty(), egui::Button::new("Save key")).clicked() {
+            row(ui, pal, tr("New key"), |ui| {
+                ui.add(egui::TextEdit::singleline(new_key).password(true).hint_text(tr("Paste a key")).desired_width(260.0));
+                if ui.add_enabled(!new_key.trim().is_empty(), egui::Button::new(tr("Save key"))).clicked() {
                     match write_key_file(&c.base_url, new_key.trim()) {
                         Ok(display) => {
                             c.api_key_file = Some(display.clone());
-                            *status = Some((format!("Key written to {display}. Press Save to use it."), true));
+                            *status = Some((trf("Key written to {}. Press Save to use it.", &[&display]), true));
                         }
-                        Err(e) => *status = Some((format!("Couldn't write the key: {e:#}"), false)),
+                        Err(e) => *status = Some((trf("Couldn't write the key: {}", &[&format!("{:#}", e)]), false)),
                     }
                     new_key.clear();
                 }
             });
             row(ui, pal, "", |ui| {
-                if ui.button("Check connection").clicked() {
-                    *test.lock() = Some(Ok("checking…".into()));
+                if ui.button(tr("Check connection")).clicked() {
+                    *test.lock() = Some(Ok(tr("checking…").into()));
                     let cfg = c.clone();
                     let test = test.clone();
                     let ctx = ui.ctx().clone();
                     std::thread::spawn(move || {
-                        let r = crate::decider::ping(&cfg).map(|t| format!("Jev answered in {} ms", t.as_millis()));
+                        let r = crate::decider::ping(&cfg).map(|t| trf("Jev answered in {} ms", &[&(t.as_millis())]));
                         *test.lock() = Some(r);
                         ctx.request_repaint();
                     });
@@ -481,7 +511,7 @@ impl SettingsPage {
                         ui.label(RichText::new(m).size(12.5).color(pal.muted));
                     }
                     Some(Err(e)) => {
-                        ui.label(RichText::new(format!("Failed: {e}")).size(12.5).color(pal.danger));
+                        ui.label(RichText::new(trf("Failed: {}", &[&e])).size(12.5).color(pal.danger));
                     }
                     None => {}
                 }
@@ -490,35 +520,52 @@ impl SettingsPage {
     }
 
     fn live_section(&mut self, ui: &mut Ui, pal: &Palette) {
-        section(ui, pal, "Live (realtime voice + video)");
+        section(ui, pal, tr("Live (realtime voice + video)"));
         let r = &mut self.draft.realtime;
         let status = &mut self.status;
         let new_key = &mut self.rt_key;
+        let signing = &self.sign_in;
         card(ui, pal, |ui| {
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut r.enabled, "Talk live: the mic streams my voice and the screen straight to the model");
+                ui.checkbox(&mut r.enabled, tr("Talk live: the mic streams my voice and the screen straight to the model"));
             });
             row(ui, pal, "", |ui| {
                 ui.label(
                     RichText::new(
-                        "The model hears you and watches the screen continuously, answers in its own voice and \
-                         stops when you talk over it. Needs a realtime model: Gemini Live or OpenAI Realtime. \
-                         Audio and video are streamed, never stored.",
+                        tr("The model hears you and watches the screen continuously, answers in its own voice and \
+                         stops when you talk over it. Needs a realtime model: Gemini Live, OpenAI Realtime or a GPT Live server. \
+                         Audio and video are streamed, never stored."),
                     )
                     .size(12.0)
                     .color(pal.muted),
                 );
             });
-            row(ui, pal, "Provider", |ui| {
+            row(ui, pal, tr("Type"), |ui| {
+                let was = r.provider.full_duplex();
+                let mut duplex = was;
                 segmented(
                     ui,
                     pal,
-                    &mut r.provider,
+                    &mut duplex,
                     &[
-                        (RealtimeProvider::Gemini, "Gemini Live", "Google AI Studio key (GEMINI_API_KEY)"),
-                        (RealtimeProvider::OpenAi, "OpenAI Realtime", "OpenAI key (OPENAI_API_KEY)"),
+                        (true, tr("Full duplex"), tr("Listens all the time, also while it talks and works. The microphone stays on until you turn it off")),
+                        (false, tr("Turn by turn"), tr("You say something, it answers and acts, then it's your turn again")),
                     ],
                 );
+                if duplex != was {
+                    r.provider = if duplex { RealtimeProvider::WealthyV } else { RealtimeProvider::Gemini };
+                }
+            });
+            row(ui, pal, tr("Provider"), |ui| {
+                let all = [
+                        (RealtimeProvider::WealthyV, "WealthyV", tr("Talks and listens at the same time; sign in with your account")),
+                        (RealtimeProvider::Gemini, "Gemini Live", tr("Google AI Studio key (GEMINI_API_KEY)")),
+                        (RealtimeProvider::OpenAi, "OpenAI Realtime", tr("OpenAI key (OPENAI_API_KEY)")),
+                        (RealtimeProvider::Live, "GPT Live", tr("Any server that speaks the GPT Live protocol")),
+                ];
+                let duplex = r.provider.full_duplex();
+                let of_type: Vec<_> = all.into_iter().filter(|(p, _, _)| p.full_duplex() == duplex).collect();
+                segmented(ui, pal, &mut r.provider, &of_type);
             });
             let (default_model, default_voice, host) = match r.provider {
                 RealtimeProvider::Gemini => (
@@ -531,38 +578,72 @@ impl SettingsPage {
                     crate::realtime::openai::DEFAULT_VOICE,
                     "https://api.openai.com",
                 ),
+                RealtimeProvider::Live | RealtimeProvider::WealthyV => (tr("the server's own"), tr("the server's own"), ""),
             };
-            row(ui, pal, "Model", |ui| {
+            if r.provider.full_duplex() {
+                row(ui, pal, tr("Server"), |ui| {
+                    opt_text(ui, &mut r.endpoint, "wss://example.com/v1/live/sessions", 260.0);
+                });
+                row(ui, pal, tr("Tool model"), |ui| {
+                    opt_text(ui, &mut r.delegate, tr("same as the model"), 260.0);
+                });
+                row(ui, pal, tr("Account"), |ui| {
+                    let mut now = signing.lock();
+                    match &*now {
+                        SignIn::Waiting(None) => {
+                            ui.spinner();
+                        }
+                        SignIn::Waiting(Some((code, url))) => {
+                            ui.label(RichText::new(trf("Confirm this code in the browser: {}", &[&code])).size(12.5));
+                            ui.hyperlink_to(tr("Open again"), url);
+                        }
+                        SignIn::Ended(Err(e)) => {
+                            ui.label(RichText::new(e).size(12.5).color(pal.danger));
+                        }
+                        _ => {}
+                    }
+                    let waiting = matches!(&*now, SignIn::Waiting(_));
+                    if let SignIn::Ended(Ok(display)) = &*now {
+                        r.api_key_file = Some(display.clone());
+                        *status = Some((tr("Signed in. Press Save to use it.").into(), true));
+                        *now = SignIn::Idle;
+                    }
+                    drop(now);
+                    let there = r.endpoint.as_deref().is_some_and(|e| !e.trim().is_empty());
+                    if ui.add_enabled(there && !waiting, egui::Button::new(tr("Sign in"))).on_hover_text(tr("Instead of a key, on servers that offer it")).clicked() {
+                        sign_in(r.endpoint.clone().unwrap_or_default(), r.app.clone(), signing.clone(), ui.ctx().clone());
+                    }
+                });
+            }
+            let host = if host.is_empty() { r.endpoint.clone().unwrap_or_default() } else { host.to_string() };
+            row(ui, pal, tr("Model"), |ui| {
                 opt_text(ui, &mut r.model, default_model, 260.0);
             });
-            row(ui, pal, "Voice", |ui| {
+            row(ui, pal, tr("Voice"), |ui| {
                 opt_text(ui, &mut r.voice, default_voice, 260.0);
             });
-            row(ui, pal, "Frames / second", |ui| {
+            row(ui, pal, tr("Frames / second"), |ui| {
                 ui.add(egui::Slider::new(&mut r.frames_per_second, 0.2..=2.0));
             });
-            let env = r.api_key_env.clone().unwrap_or_else(|| match r.provider {
-                RealtimeProvider::Gemini => "GEMINI_API_KEY".into(),
-                RealtimeProvider::OpenAi => "OPENAI_API_KEY".into(),
-            });
-            row(ui, pal, "API key", |ui| {
+            let env = r.api_key_env.clone().unwrap_or_else(|| r.provider.key_env().into());
+            row(ui, pal, tr("API key"), |ui| {
                 let src = key_source(None, &env, r.api_key_file.as_deref());
                 ui.label(RichText::new(src).size(12.5).color(pal.muted));
             });
-            row(ui, pal, "New key", |ui| {
+            row(ui, pal, tr("New key"), |ui| {
                 ui.add(
                     egui::TextEdit::singleline(new_key)
                         .password(true)
-                        .hint_text("Paste a key")
+                        .hint_text(tr("Paste a key"))
                         .desired_width(260.0),
                 );
-                if ui.add_enabled(!new_key.trim().is_empty(), egui::Button::new("Save key")).clicked() {
-                    match write_key_file(host, new_key.trim()) {
+                if ui.add_enabled(!new_key.trim().is_empty(), egui::Button::new(tr("Save key"))).clicked() {
+                    match write_key_file(&host, new_key.trim()) {
                         Ok(display) => {
                             r.api_key_file = Some(display.clone());
-                            *status = Some((format!("Key written to {display}. Press Save to use it."), true));
+                            *status = Some((trf("Key written to {}. Press Save to use it.", &[&display]), true));
                         }
-                        Err(e) => *status = Some((format!("Couldn't write the key: {e:#}"), false)),
+                        Err(e) => *status = Some((trf("Couldn't write the key: {}", &[&format!("{:#}", e)]), false)),
                     }
                     new_key.clear();
                 }
@@ -571,92 +652,92 @@ impl SettingsPage {
     }
 
     fn behavior_section(&mut self, ui: &mut Ui, pal: &Palette) {
-        section(ui, pal, "Behavior");
+        section(ui, pal, tr("Behavior"));
         let b = &mut self.draft.behavior;
         card(ui, pal, |ui| {
-            row(ui, pal, "Speed", |ui| {
+            row(ui, pal, tr("Speed"), |ui| {
                 segmented(
                     ui,
                     pal,
                     &mut b.speed,
                     &[
-                        (SpeedTier::Default, "Default", "Full-detail frames and the main model"),
-                        (SpeedTier::Fastest, "Fastest", "Smaller frames, one frame per turn, and the fastest model if set"),
+                        (SpeedTier::Default, tr("Default"), tr("Full-detail frames and the main model")),
+                        (SpeedTier::Fastest, tr("Fastest"), tr("Smaller frames, one frame per turn, and the fastest model if set")),
                     ],
                 );
             });
-            row(ui, pal, "Mouse speed", |ui| {
+            row(ui, pal, tr("Mouse speed"), |ui| {
                 let opts: Vec<(MouseSpeed, &str, &str)> = MouseSpeed::ALL.iter().map(|s| (*s, s.label(), "")).collect();
                 segmented(ui, pal, &mut b.mouse_speed, &opts);
             });
-            row(ui, pal, "Review pause", |ui| {
+            row(ui, pal, tr("Review pause"), |ui| {
                 ui.add(egui::Slider::new(&mut b.review_seconds, 0.0..=10.0).suffix(" s"))
-                    .on_hover_text("Countdown before other reviewed steps (admin commands, password fields). 0 turns it off.");
+                    .on_hover_text(tr("Countdown before other reviewed steps (admin commands, password fields). 0 turns it off."));
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut b.confirm_sends, "Wait for my OK before it sends, posts, pays or deletes").on_hover_text(
-                    "Clicking Send, Post, Reply after typing, Buy or Delete, and pressing Return in a message box, \
-                     wait until you approve (Approve, say \"go ahead\", or the phone). Off: a countdown instead.",
+                ui.checkbox(&mut b.confirm_sends, tr("Wait for my OK before it sends, posts, pays or deletes")).on_hover_text(
+                    tr("Clicking Send, Post, Reply after typing, Buy or Delete, and pressing Return in a message box, \
+                     wait until you approve (Approve, say \"go ahead\", or the phone). Off: a countdown instead."),
                 );
             });
-            row(ui, pal, "Terminal commands", |ui| {
+            row(ui, pal, tr("Terminal commands"), |ui| {
                 segmented(
                     ui,
                     pal,
                     &mut b.terminal_guard,
                     &[
-                        (TerminalGuard::Off, "Off", "Run commands without showing them first"),
-                        (TerminalGuard::Review, "Countdown", "Show each command with the review countdown"),
-                        (TerminalGuard::Confirm, "Wait for OK", "Show each command and wait for your OK"),
+                        (TerminalGuard::Off, tr("Off"), tr("Run commands without showing them first")),
+                        (TerminalGuard::Review, tr("Countdown"), tr("Show each command with the review countdown")),
+                        (TerminalGuard::Confirm, tr("Wait for OK"), tr("Show each command and wait for your OK")),
                     ],
                 );
             });
-            row(ui, pal, "Max steps per task", |ui| {
+            row(ui, pal, tr("Max steps per task"), |ui| {
                 ui.add(egui::DragValue::new(&mut b.max_turns).range(1..=2000));
             });
-            row(ui, pal, "Shortcut", |ui| {
+            row(ui, pal, tr("Shortcut"), |ui| {
                 text(ui, &mut b.hotkey, "cmd+shift+space", 200.0);
-                ui.label(RichText::new("opens the bar or stops · applies after restart").size(12.0).color(pal.faint));
+                ui.label(RichText::new(tr("opens the bar or stops · applies after restart")).size(12.0).color(pal.faint));
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut b.open_chat_on_launch, "Open the chat window when the app starts");
+                ui.checkbox(&mut b.open_chat_on_launch, tr("Open the chat window when the app starts"));
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut b.compact, "Show as a small orb (click it to type)");
+                ui.checkbox(&mut b.compact, tr("Show as a small orb (click it to type)"));
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut b.stay_awake, "Keep the Mac awake while it works")
-                    .on_hover_text("Holds off sleep during a task or live call, and for a minute after.");
+                ui.checkbox(&mut b.stay_awake, tr("Keep the Mac awake while it works"))
+                    .on_hover_text(tr("Holds off sleep during a task or live call, and for a minute after."));
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut b.allow_other_apps, "Let other apps use Open Skydive (MCP)").on_hover_text(
-                    "Agents such as Claude Code can give it tasks and see the screen through \
-                     `open-skydive --mcp`. Only apps running as you on this Mac can connect.",
+                ui.checkbox(&mut b.allow_other_apps, tr("Let other apps use Varvis (MCP)")).on_hover_text(
+                    tr("Agents such as Claude Code can give it tasks and see the screen through \
+                     `varvis --mcp`. Only apps running as you on this Mac can connect."),
                 );
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut b.guide_mode, "Guide mode: show each step, don't do it").on_hover_text(
-                    "Circles where to click and says what to do; you do it. Nothing is clicked, typed or opened.",
+                ui.checkbox(&mut b.guide_mode, tr("Guide mode: show each step, don't do it")).on_hover_text(
+                    tr("Circles where to click and says what to do; you do it. Nothing is clicked, typed or opened."),
                 );
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut b.background_clicks, "Click without moving the mouse").on_hover_text(
-                    "Presses a confirmed button or link through Accessibility, so your pointer stays put. \
-                     Anything else is still clicked with the pointer.",
+                ui.checkbox(&mut b.background_clicks, tr("Click without moving the mouse")).on_hover_text(
+                    tr("Presses a confirmed button or link through Accessibility, so your pointer stays put. \
+                     Anything else is still clicked with the pointer."),
                 );
             });
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut b.read_pages, "Find buttons on web pages by reading the page").on_hover_text(
-                    "Asks Chrome, Brave, Edge, Vivaldi or Safari where a button is: faster and exact. \
+                ui.checkbox(&mut b.read_pages, tr("Find buttons on web pages by reading the page")).on_hover_text(
+                    tr("Asks Chrome, Brave, Edge, Vivaldi or Safari where a button is: faster and exact. \
                      It only reads the visible tab. Also turn on \"Allow JavaScript from Apple Events\" \
-                     in the browser (Chrome: View > Developer; Safari: Develop menu).",
+                     in the browser (Chrome: View > Developer; Safari: Develop menu)."),
                 );
             });
             let lid = self.lid.clone();
             let mut st = lid.lock();
-            row(ui, pal, "Lid closed", |ui| {
+            row(ui, pal, tr("Lid closed"), |ui| {
                 let mut on = st.on.unwrap_or(false);
-                let resp = ui.add_enabled(!st.busy, egui::Checkbox::new(&mut on, "Keep working with the lid closed"));
+                let resp = ui.add_enabled(!st.busy, egui::Checkbox::new(&mut on, tr("Keep working with the lid closed")));
                 if resp.changed() {
                     st.busy = true;
                     st.error = None;
@@ -674,17 +755,17 @@ impl SettingsPage {
             });
             row(ui, pal, "", |ui| {
                 let note = if st.busy {
-                    "Waiting for your password in the macOS dialog…".to_string()
+                    tr("Waiting for your password in the macOS dialog…").to_string()
                 } else if let Some(e) = &st.error {
-                    format!("Not changed: {e}")
+                    trf("Not changed: {}", &[&e])
                 } else if st.on == Some(true) {
-                    "On: the Mac won't sleep at all, even closed in a bag, until you turn this off. \
+                    tr("On: the Mac won't sleep at all, even closed in a bag, until you turn this off. \
                      Keep it on power. If your Mac locks when the display turns off, the agent can't \
-                     get past the lock screen."
+                     get past the lock screen.")
                         .to_string()
                 } else {
-                    "Off: closing the lid puts the Mac to sleep. Turning it on asks for your admin password \
-                     (it runs pmset -a disablesleep 1)."
+                    tr("Off: closing the lid puts the Mac to sleep. Turning it on asks for your admin password \
+                     (it runs pmset -a disablesleep 1).")
                         .to_string()
                 };
                 ui.label(RichText::new(note).size(12.0).color(pal.faint));
@@ -694,14 +775,14 @@ impl SettingsPage {
 
     fn phone_section(&mut self, ui: &mut Ui, pal: &Palette) {
         use crate::telegram::Pairing;
-        section(ui, pal, "Phone");
+        section(ui, pal, tr("Phone"));
         let p = &mut self.draft.phone;
         let tailnet = crate::phone::tailnet();
         card(ui, pal, |ui| {
             row(ui, pal, "", |ui| {
-                let resp = ui.checkbox(&mut p.enabled, "Show this Mac's screen on my phone, with a live call").on_hover_text(
-                    "A page for your phone: the screen live, a call with the agent through the phone's \
-                     microphone and speaker, a chat box, and taps that click on the Mac.",
+                let resp = ui.checkbox(&mut p.enabled, tr("Show this Mac's screen on my phone, with a live call")).on_hover_text(
+                    tr("A page for your phone: the screen live, a call with the agent through the phone's \
+                     microphone and speaker, a chat box, and taps that click on the Mac."),
                 );
                 if resp.changed() && p.enabled && p.token.is_none() {
                     p.token = Some(crate::phone::new_token());
@@ -719,7 +800,7 @@ impl SettingsPage {
                     Some(name) if sign_in => format!("https://{name}/"),
                     _ => key_link.clone(),
                 };
-                row(ui, pal, "Who can open it", |ui| {
+                row(ui, pal, tr("Who can open it"), |ui| {
                     segmented(
                         ui,
                         pal,
@@ -727,86 +808,86 @@ impl SettingsPage {
                         &[
                             (
                                 PhoneAccess::SignIn,
-                                "Tailscale sign-in",
-                                "A phone signed in to Tailscale with this Mac's account opens the plain link. \
-                                 Anyone else needs the key link.",
+                                tr("Tailscale sign-in"),
+                                tr("A phone signed in to Tailscale with this Mac's account opens the plain link. \
+                                 Anyone else needs the key link."),
                             ),
                             (
                                 PhoneAccess::SignInAndKey,
-                                "Sign-in and key",
-                                "The key link, always; and through Tailscale it must be this Mac's account too.",
+                                tr("Sign-in and key"),
+                                tr("The key link, always; and through Tailscale it must be this Mac's account too."),
                             ),
-                            (PhoneAccess::Key, "Key only", "Only the key link opens the page."),
+                            (PhoneAccess::Key, tr("Key only"), tr("Only the key link opens the page.")),
                         ],
                     );
                 });
-                row(ui, pal, "Phone link", |ui| {
+                row(ui, pal, tr("Phone link"), |ui| {
                     ui.label(RichText::new(&link).monospace().size(12.0).color(pal.text));
-                    if pill(ui, pal, "Copy", false).clicked() {
+                    if pill(ui, pal, tr("Copy"), false).clicked() {
                         ui.ctx().copy_text(link.clone());
                     }
                 });
-                row(ui, pal, "Scan", |ui| {
+                row(ui, pal, tr("Scan"), |ui| {
                     qr(ui, &link, 200.0);
                     let note = if sign_in {
-                        "Point your phone's camera here. It opens on a phone signed in to Tailscale \
-                         with this Mac's account; there's no key in it."
+                        tr("Point your phone's camera here. It opens on a phone signed in to Tailscale \
+                         with this Mac's account; there's no key in it.")
                     } else {
-                        "Point your phone's camera here to open the page."
+                        tr("Point your phone's camera here to open the page.")
                     };
                     ui.label(RichText::new(note).size(12.0).color(pal.faint));
                 });
                 row(ui, pal, "", |ui| {
                     let how = match &tailnet {
-                        Some(_) if sign_in => format!(
-                            "Once, in Terminal: tailscale serve --bg {}  ·  then open the link on your phone \
-                             (Tailscale on, same account). Not signed in? The page asks you to sign in.",
-                            p.port
-                        ),
-                        Some(_) => format!(
-                            "Once, in Terminal: tailscale serve --bg {}  ·  then open the link on your phone (Tailscale on). \
-                             Keep it secret: the key opens your screen.",
-                            p.port
-                        ),
-                        None => "Install Tailscale on this Mac and your phone (same account), reopen Settings, \
-                                 and the link becomes one your phone can open from anywhere."
+                        Some(_) if sign_in => trf("Once, in Terminal: tailscale serve --bg {}  ·  then open the link on your phone \
+                             (Tailscale on, same account). Not signed in? The page asks you to sign in.", &[&p.port]),
+                        Some(_) => trf("Once, in Terminal: tailscale serve --bg {}  ·  then open the link on your phone (Tailscale on). \
+                             Keep it secret: the key opens your screen.", &[&p.port]),
+                        None => tr("Install Tailscale on this Mac and your phone (same account), reopen Settings, \
+                                 and the link becomes one your phone can open from anywhere.")
                             .to_string(),
                     };
                     ui.label(RichText::new(how).size(12.0).color(pal.faint));
                 });
                 row(ui, pal, "", |ui| {
-                    ui.checkbox(&mut p.on_network, "Also on this Wi-Fi without Tailscale (screen only, unencrypted)");
+                    ui.checkbox(&mut p.direct_control, tr("Let the phone click and type on the Mac directly")).on_hover_text(tr(
+                        "Off: the phone shows the screen, and only Varvis acts on the Mac. On: the page gets a hand button \
+                         that turns your taps and typing into clicks and keys.",
+                    ));
+                });
+                row(ui, pal, "", |ui| {
+                    ui.checkbox(&mut p.on_network, tr("Also on this Wi-Fi without Tailscale (screen only, unencrypted)"));
                     if sign_in
-                        && pill(ui, pal, "Copy key link", false)
-                            .on_hover_text("For a device not signed in to this Mac's Tailscale account. Keep it secret.")
+                        && pill(ui, pal, tr("Copy key link"), false)
+                            .on_hover_text(tr("For a device not signed in to this Mac's Tailscale account. Keep it secret."))
                             .clicked()
                     {
                         ui.ctx().copy_text(key_link.clone());
                     }
-                    if pill(ui, pal, "New key", false).on_hover_text("Links with the old key stop working").clicked() {
+                    if pill(ui, pal, tr("New key"), false).on_hover_text(tr("Links with the old key stop working")).clicked() {
                         p.token = Some(crate::phone::new_token());
                     }
                 });
-                row(ui, pal, "Status", |ui| {
+                row(ui, pal, tr("Status"), |ui| {
                     ui.label(RichText::new(crate::phone::status()).size(13.0).color(pal.muted));
                 });
             }
         });
-        section(ui, pal, "Phone: Telegram");
+        section(ui, pal, tr("Phone: Telegram"));
         let t = &mut self.draft.telegram;
         card(ui, pal, |ui| {
             row(ui, pal, "", |ui| {
-                ui.checkbox(&mut t.enabled, "Take tasks from my phone through Telegram").on_hover_text(
-                    "Text or voice-note a task to your bot from anywhere; it answers with its steps, \
-                     screenshots, and Approve / Cancel for sensitive actions.",
+                ui.checkbox(&mut t.enabled, tr("Take tasks from my phone through Telegram")).on_hover_text(
+                    tr("Text or voice-note a task to your bot from anywhere; it answers with its steps, \
+                     screenshots, and Approve / Cancel for sensitive actions."),
                 );
             });
-            row(ui, pal, "Bot token", |ui| {
+            row(ui, pal, tr("Bot token"), |ui| {
                 let mut token = t.bot_token.clone().unwrap_or_default();
                 ui.add(
                     egui::TextEdit::singleline(&mut token)
                         .password(true)
-                        .hint_text("123456:ABC… from @BotFather")
+                        .hint_text(tr("123456:ABC… from @BotFather"))
                         .font(body(13.5))
                         .desired_width(260.0)
                         .margin(Margin::symmetric(8, 5)),
@@ -816,26 +897,26 @@ impl SettingsPage {
             row(ui, pal, "", |ui| {
                 ui.label(
                     RichText::new(
-                        "In Telegram, message @BotFather, send /newbot and paste the token here, then Save.",
+                        tr("In Telegram, message @BotFather, send /newbot and paste the token here, then Save."),
                     )
                     .size(12.0)
                     .color(pal.faint),
                 );
             });
-            row(ui, pal, "Status", |ui| match crate::telegram::pairing() {
+            row(ui, pal, tr("Status"), |ui| match crate::telegram::pairing() {
                 Pairing::Off => {
-                    ui.label(RichText::new("Off").size(13.0).color(pal.muted));
+                    ui.label(RichText::new(tr("Off")).size(13.0).color(pal.muted));
                 }
                 Pairing::Connecting => {
-                    ui.label(RichText::new("Connecting…").size(13.0).color(pal.muted));
+                    ui.label(RichText::new(tr("Connecting…")).size(13.0).color(pal.muted));
                 }
                 Pairing::Waiting { bot, code } => {
-                    ui.label(RichText::new(format!("Open {bot} in Telegram and send")).size(13.0).color(pal.text));
+                    ui.label(RichText::new(trf("Open {} in Telegram and send", &[&bot])).size(13.0).color(pal.text));
                     ui.label(RichText::new(code).monospace().size(15.0).strong().color(pal.text));
                 }
                 Pairing::Paired { bot, who } => {
-                    ui.label(RichText::new(format!("{bot} takes tasks from {who}")).size(13.0).color(pal.text));
-                    if pill(ui, pal, "Unpair", false).clicked() {
+                    ui.label(RichText::new(trf("{} takes tasks from {}", &[&bot, &who])).size(13.0).color(pal.text));
+                    if pill(ui, pal, tr("Unpair"), false).clicked() {
                         crate::telegram::unpair();
                     }
                 }
@@ -846,7 +927,7 @@ impl SettingsPage {
             row(ui, pal, "", |ui| {
                 ui.label(
                     RichText::new(
-                        "Messages and screenshots go through Telegram's servers. Private mode applies to screenshots.",
+                        tr("Messages and screenshots go through Telegram's servers. Private mode applies to screenshots."),
                     )
                     .size(12.0)
                     .color(pal.faint),
@@ -856,11 +937,11 @@ impl SettingsPage {
     }
 
     fn overlay_section(&mut self, ui: &mut Ui, pal: &Palette) {
-        section(ui, pal, "Overlay");
+        section(ui, pal, tr("Overlay"));
         let o = &mut self.draft.overlay;
         card(ui, pal, |ui| {
-            row(ui, pal, "Colors", |ui| {
-                for (name, field) in [("Background", &mut o.background), ("Text", &mut o.text), ("Accent", &mut o.accent)] {
+            row(ui, pal, tr("Colors"), |ui| {
+                for (name, field) in [(tr("Background"), &mut o.background), (tr("Text"), &mut o.text), (tr("Accent"), &mut o.accent)] {
                     let c = parse_hex_color(field).unwrap_or([0, 0, 0, 255]);
                     let mut col = Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]);
                     if egui::color_picker::color_edit_button_srgba(ui, &mut col, egui::color_picker::Alpha::OnlyBlend).changed() {
@@ -870,35 +951,35 @@ impl SettingsPage {
                     ui.add_space(6.0);
                 }
             });
-            row(ui, pal, "Label size", |ui| {
+            row(ui, pal, tr("Label size"), |ui| {
                 ui.add(egui::Slider::new(&mut o.font_size, 10.0..=32.0).suffix(" pt"));
             });
-            row(ui, pal, "Marks stay for", |ui| {
+            row(ui, pal, tr("Marks stay for"), |ui| {
                 ui.add(egui::Slider::new(&mut o.annotation_seconds, 1.0..=60.0).suffix(" s"));
             });
         });
     }
 
     fn skills_section(&mut self, ui: &mut Ui, pal: &Palette) {
-        section(ui, pal, "Skills");
+        section(ui, pal, tr("Skills"));
         let stale = self.skills_read.is_none_or(|t| t.elapsed() > Duration::from_secs(2));
         if stale {
             self.reload_skills();
         }
         card(ui, pal, |ui| {
-            row(ui, pal, "Skills", |ui| {
-                ui.checkbox(&mut self.draft.skills.enabled, "Let the agent use skills");
+            row(ui, pal, tr("Skills"), |ui| {
+                ui.checkbox(&mut self.draft.skills.enabled, tr("Let the agent use skills"));
             });
             ui.label(
                 RichText::new(
-                    "Playbooks the agent loads when a task matches (a folder with a SKILL.md). Only names and \
-                     descriptions go into the prompt.",
+                    tr("Playbooks the agent loads when a task matches (a folder with a SKILL.md). Only names and \
+                     descriptions go into the prompt."),
                 )
                 .size(12.0)
                 .color(pal.faint),
             );
             if self.skills.is_empty() {
-                ui.label(RichText::new("No skills installed.").size(12.5).color(pal.muted));
+                ui.label(RichText::new(tr("No skills installed.")).size(12.5).color(pal.muted));
             }
             let mut delete: Option<PathBuf> = None;
             let mut toggles: Vec<(String, bool)> = Vec::new();
@@ -912,15 +993,15 @@ impl SettingsPage {
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if self.confirm_delete.as_ref() == Some(&skill.dir) {
-                                    if ui.button("Cancel").clicked() {
+                                    if ui.button(tr("Cancel")).clicked() {
                                         self.confirm_delete = None;
                                     }
-                                    let del = egui::Button::new(RichText::new("Delete").color(pal.on_primary)).fill(pal.danger);
+                                    let del = egui::Button::new(RichText::new(tr("Delete")).color(pal.on_primary)).fill(pal.danger);
                                     if ui.add(del).clicked() {
                                         delete = Some(skill.dir.clone());
                                     }
                                 } else if ui
-                                    .small_button("Delete…")
+                                    .small_button(tr("Delete…"))
                                     .on_hover_text(skill.dir.display().to_string())
                                     .clicked()
                                 {
@@ -952,9 +1033,9 @@ impl SettingsPage {
                 match skills::delete(&dir) {
                     Ok(()) => {
                         self.draft.skills.disabled.retain(|n| !n.eq_ignore_ascii_case(&name));
-                        self.status = Some((format!("Deleted skill {name}."), true));
+                        self.status = Some((trf("Deleted skill {}.", &[&name]), true));
                     }
-                    Err(e) => self.status = Some((format!("Couldn't delete {name}: {e:#}"), false)),
+                    Err(e) => self.status = Some((trf("Couldn't delete {}: {}", &[&name, &format!("{:#}", e)]), false)),
                 }
                 self.reload_skills();
             }
@@ -962,16 +1043,16 @@ impl SettingsPage {
             ui.separator();
             if let Some(form) = self.new_skill.as_mut() {
                 let mut done = false;
-                row(ui, pal, "Name", |ui| {
-                    text(ui, &mut form.name, "e.g. expense-reports", 260.0);
+                row(ui, pal, tr("Name"), |ui| {
+                    text(ui, &mut form.name, tr("e.g. expense-reports"), 260.0);
                 });
-                row(ui, pal, "When to use", |ui| {
-                    text(ui, &mut form.description, "Filing expense reports in Concur from receipts in Mail", f32::INFINITY);
+                row(ui, pal, tr("When to use"), |ui| {
+                    text(ui, &mut form.description, tr("Filing expense reports in Concur from receipts in Mail"), f32::INFINITY);
                 });
-                row(ui, pal, "Instructions", |ui| {
+                row(ui, pal, tr("Instructions"), |ui| {
                     ui.add(
                         egui::TextEdit::multiline(&mut form.instructions)
-                            .hint_text("Step-by-step instructions in Markdown: where to go, what to click, what to check…")
+                            .hint_text(tr("Step-by-step instructions in Markdown: where to go, what to click, what to check…"))
                             .font(body(13.0))
                             .desired_rows(7)
                             .desired_width(f32::INFINITY),
@@ -979,17 +1060,17 @@ impl SettingsPage {
                 });
                 row(ui, pal, "", |ui| {
                     let ready = !form.name.trim().is_empty() && !form.description.trim().is_empty();
-                    if ui.add_enabled(ready, egui::Button::new("Create skill")).clicked() {
+                    if ui.add_enabled(ready, egui::Button::new(tr("Create skill"))).clicked() {
                         match skills::create(&form.name, &form.description, &form.instructions) {
                             Ok(dir) => {
                                 let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                                self.status = Some((format!("Created skill {name}."), true));
+                                self.status = Some((trf("Created skill {}.", &[&name]), true));
                                 done = true;
                             }
-                            Err(e) => self.status = Some((format!("Couldn't create the skill: {e:#}"), false)),
+                            Err(e) => self.status = Some((trf("Couldn't create the skill: {}", &[&format!("{:#}", e)]), false)),
                         }
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tr("Cancel")).clicked() {
                         done = true;
                     }
                 });
@@ -998,24 +1079,24 @@ impl SettingsPage {
                     self.reload_skills();
                 }
             }
-            row(ui, pal, "Import", |ui| {
-                text(ui, &mut self.skill_import, "Path to a skill folder or a .md file", 300.0);
-                if ui.add_enabled(!self.skill_import.trim().is_empty(), egui::Button::new("Import")).clicked() {
+            row(ui, pal, tr("Import"), |ui| {
+                text(ui, &mut self.skill_import, tr("Path to a skill folder or a .md file"), 300.0);
+                if ui.add_enabled(!self.skill_import.trim().is_empty(), egui::Button::new(tr("Import"))).clicked() {
                     match skills::import(&self.skill_import) {
                         Ok(name) => {
-                            self.status = Some((format!("Imported skill {name}."), true));
+                            self.status = Some((trf("Imported skill {}.", &[&name]), true));
                             self.skill_import.clear();
                         }
-                        Err(e) => self.status = Some((format!("Couldn't import: {e:#}"), false)),
+                        Err(e) => self.status = Some((trf("Couldn't import: {}", &[&format!("{:#}", e)]), false)),
                     }
                     self.reload_skills();
                 }
             });
             row(ui, pal, "", |ui| {
-                if self.new_skill.is_none() && ui.button("New skill").clicked() {
+                if self.new_skill.is_none() && ui.button(tr("New skill")).clicked() {
                     self.new_skill = Some(NewSkill::default());
                 }
-                if ui.button("Open skills folder").on_hover_text(skills::root().display().to_string()).clicked() {
+                if ui.button(tr("Open skills folder")).on_hover_text(skills::root().display().to_string()).clicked() {
                     open_path(&skills::root());
                 }
             });
@@ -1031,19 +1112,19 @@ impl SettingsPage {
     }
 
     fn mcp_section(&mut self, ui: &mut Ui, pal: &Palette, shared: &Shared) {
-        section(ui, pal, "MCP servers");
+        section(ui, pal, tr("MCP servers"));
         let live = shared.config.read().mcp.servers.clone();
         card(ui, pal, |ui| {
             ui.label(
                 RichText::new(
-                    "Tools from Model Context Protocol servers, offered to the agent and in chat. \
-                     Changes connect when you press Save.",
+                    tr("Tools from Model Context Protocol servers, offered to the agent and in chat. \
+                     Changes connect when you press Save."),
                 )
                 .size(12.0)
                 .color(pal.faint),
             );
             if self.draft.mcp.servers.is_empty() {
-                ui.label(RichText::new("No servers yet. Add one from the catalog below.").size(12.5).color(pal.muted));
+                ui.label(RichText::new(tr("No servers yet. Add one from the catalog below.")).size(12.5).color(pal.muted));
             }
             let mut remove: Option<usize> = None;
             let mut connecting = false;
@@ -1053,31 +1134,31 @@ impl SettingsPage {
                         ui.checkbox(&mut s.enabled, RichText::new(&s.name).size(13.5).color(pal.text));
                         let saved = live.iter().any(|l| l == s);
                         let (color, label, error) = if !s.enabled {
-                            (pal.faint, "Off".to_string(), false)
+                            (pal.faint, tr("Off").to_string(), false)
                         } else if !saved {
-                            (pal.warn, "Save to connect".to_string(), false)
+                            (pal.warn, tr("Save to connect").to_string(), false)
                         } else {
                             match mcp::Hub::global().status(&s.name) {
-                                None => (pal.faint, "Not connected".to_string(), false),
+                                None => (pal.faint, tr("Not connected").to_string(), false),
                                 Some(ServerStatus::Connecting) => {
                                     connecting = true;
-                                    (pal.warn, "Connecting…".to_string(), false)
+                                    (pal.warn, tr("Connecting…").to_string(), false)
                                 }
                                 Some(ServerStatus::Ready { tools }) => (
                                     pal.accent,
-                                    format!("Ready · {tools} tool{}", if tools == 1 { "" } else { "s" }),
+                                    trf("Ready · {} tool{}", &[&tools, &(if tools == 1 { "" } else { "s" })]),
                                     false,
                                 ),
-                                Some(ServerStatus::Error(e)) => (pal.danger, format!("Error: {e}"), true),
+                                Some(ServerStatus::Error(e)) => (pal.danger, trf("Error: {}", &[&e]), true),
                             }
                         };
                         let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
                         ui.painter().circle_filled(rect.center(), 4.0, color);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.small_button("Remove").clicked() {
+                            if ui.small_button(tr("Remove")).clicked() {
                                 remove = Some(i);
                             }
-                            if error && ui.small_button("Reconnect").clicked() {
+                            if error && ui.small_button(tr("Reconnect")).clicked() {
                                 mcp::Hub::global().restart(&s.name);
                             }
                             ui.add(
@@ -1098,27 +1179,27 @@ impl SettingsPage {
             }
             if let Some(i) = remove {
                 let s = self.draft.mcp.servers.remove(i);
-                self.status = Some((format!("Removed {}. Press Save to apply.", s.name), true));
+                self.status = Some((trf("Removed {}. Press Save to apply.", &[&s.name]), true));
             }
         });
 
         // One-click catalog.
         card(ui, pal, |ui| {
-            ui.label(RichText::new("Add from catalog").size(13.5).color(pal.text));
+            ui.label(RichText::new(tr("Add from catalog")).size(13.5).color(pal.text));
             for p in mcp::PRESETS {
                 ui.push_id(p.name, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width((ui.available_width() - 90.0).max(120.0));
-                            ui.label(RichText::new(p.title).size(13.0).color(pal.text));
-                            ui.add(egui::Label::new(RichText::new(p.about).size(12.0).color(pal.muted)).wrap());
+                            ui.label(RichText::new(tr(p.title)).size(13.0).color(pal.text));
+                            ui.add(egui::Label::new(RichText::new(tr(p.about)).size(12.0).color(pal.muted)).wrap());
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let added = self.draft.mcp.servers.iter().any(|s| s.name == p.name);
-                            let label = if added { "Added" } else { "Add" };
+                            let label = if added { tr("Added") } else { tr("Add") };
                             if ui.add_enabled(!added, egui::Button::new(label)).clicked() {
                                 self.draft.mcp.servers.push(p.config());
-                                self.status = Some((format!("Added {}. Press Save to connect.", p.title), true));
+                                self.status = Some((trf("Added {}. Press Save to connect.", &[&p.title]), true));
                             }
                         });
                     });
@@ -1130,37 +1211,37 @@ impl SettingsPage {
         card(ui, pal, |ui| {
             let f = &mut self.mcp_form;
             ui.horizontal(|ui| {
-                if ui.selectable_label(f.custom_open, "Add custom server").clicked() {
+                if ui.selectable_label(f.custom_open, tr("Add custom server")).clicked() {
                     f.custom_open = !f.custom_open;
                 }
-                if ui.selectable_label(f.json_open, "Paste JSON").clicked() {
+                if ui.selectable_label(f.json_open, tr("Paste JSON")).clicked() {
                     f.json_open = !f.json_open;
                 }
             });
             if f.custom_open {
-                row(ui, pal, "Name", |ui| {
-                    text(ui, &mut f.name, "e.g. github", 220.0);
+                row(ui, pal, tr("Name"), |ui| {
+                    text(ui, &mut f.name, tr("e.g. github"), 220.0);
                 });
-                row(ui, pal, "Type", |ui| {
+                row(ui, pal, tr("Type"), |ui| {
                     segmented(
                         ui,
                         pal,
                         &mut f.kind,
                         &[
-                            (McpKind::Command, "Command", "A local program that speaks MCP over stdio"),
-                            (McpKind::Url, "URL", "A remote server (streamable HTTP)"),
+                            (McpKind::Command, tr("Command"), tr("A local program that speaks MCP over stdio")),
+                            (McpKind::Url, tr("URL"), tr("A remote server (streamable HTTP)")),
                         ],
                     );
                 });
                 match f.kind {
                     McpKind::Command => {
-                        row(ui, pal, "Command", |ui| {
+                        row(ui, pal, tr("Command"), |ui| {
                             text(ui, &mut f.command_line, "npx -y @modelcontextprotocol/server-github", f32::INFINITY);
                         });
-                        row(ui, pal, "Environment", |ui| {
+                        row(ui, pal, tr("Environment"), |ui| {
                             ui.add(
                                 egui::TextEdit::multiline(&mut f.env)
-                                    .hint_text("KEY=VALUE, one per line (optional)")
+                                    .hint_text(tr("KEY=VALUE, one per line (optional)"))
                                     .font(body(13.0))
                                     .desired_rows(2)
                                     .desired_width(f32::INFINITY),
@@ -1168,13 +1249,13 @@ impl SettingsPage {
                         });
                     }
                     McpKind::Url => {
-                        row(ui, pal, "URL", |ui| {
+                        row(ui, pal, tr("URL"), |ui| {
                             text(ui, &mut f.url, "https://example.com/mcp", f32::INFINITY);
                         });
-                        row(ui, pal, "Headers", |ui| {
+                        row(ui, pal, tr("Headers"), |ui| {
                             ui.add(
                                 egui::TextEdit::multiline(&mut f.headers)
-                                    .hint_text("Authorization: Bearer …, one per line (optional)")
+                                    .hint_text(tr("Authorization: Bearer …, one per line (optional)"))
                                     .font(body(13.0))
                                     .desired_rows(2)
                                     .desired_width(f32::INFINITY),
@@ -1184,16 +1265,16 @@ impl SettingsPage {
                 }
                 let mut result: Option<Result<McpServerConfig, String>> = None;
                 row(ui, pal, "", |ui| {
-                    if ui.button("Add server").clicked() {
+                    if ui.button(tr("Add server")).clicked() {
                         result = Some(custom_server(f));
                     }
                 });
                 match result {
                     Some(Ok(server)) if self.draft.mcp.servers.iter().any(|s| s.name == server.name) => {
-                        self.status = Some((format!("A server named {} already exists.", server.name), false));
+                        self.status = Some((trf("A server named {} already exists.", &[&server.name]), false));
                     }
                     Some(Ok(server)) => {
-                        self.status = Some((format!("Added {}. Press Save to connect.", server.name), true));
+                        self.status = Some((trf("Added {}. Press Save to connect.", &[&server.name]), true));
                         self.draft.mcp.servers.push(server);
                         self.mcp_form = McpForm { custom_open: true, ..Default::default() };
                     }
@@ -1212,10 +1293,10 @@ impl SettingsPage {
                 );
                 let mut added: Option<Result<Vec<McpServerConfig>, String>> = None;
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!f.json.trim().is_empty(), egui::Button::new("Add servers")).clicked() {
+                    if ui.add_enabled(!f.json.trim().is_empty(), egui::Button::new(tr("Add servers"))).clicked() {
                         added = Some(mcp::parse_json_servers(&f.json).map_err(|e| format!("JSON: {e:#}")));
                     }
-                    ui.label(RichText::new("Claude Desktop / Cursor mcpServers format").size(12.0).color(pal.faint));
+                    ui.label(RichText::new(tr("Claude Desktop / Cursor mcpServers format")).size(12.0).color(pal.faint));
                 });
                 match added {
                     Some(Ok(list)) => {
@@ -1230,7 +1311,7 @@ impl SettingsPage {
                             }
                         }
                         self.mcp_form.json.clear();
-                        self.status = Some((format!("Added {new}, updated {updated}. Press Save to connect."), true));
+                        self.status = Some((trf("Added {}, updated {}. Press Save to connect.", &[&new, &updated]), true));
                     }
                     Some(Err(e)) => self.status = Some((e, false)),
                     None => {}
@@ -1240,35 +1321,35 @@ impl SettingsPage {
     }
 
     fn usage_section(&mut self, ui: &mut Ui, pal: &Palette, shared: &Shared) {
-        section(ui, pal, "Usage & privacy");
+        section(ui, pal, tr("Usage & privacy"));
         let hours = shared.ui.lock().usage_hours_this_week;
         let d = &mut self.draft;
         card(ui, pal, |ui| {
-            row(ui, pal, "Weekly limit", |ui| {
+            row(ui, pal, tr("Weekly limit"), |ui| {
                 ui.add(egui::DragValue::new(&mut d.usage.weekly_limit_hours).range(0.0..=168.0).speed(0.25).suffix(" h"));
                 ui.label(
                     RichText::new(if d.usage.weekly_limit_hours > 0.0 {
-                        format!("{hours:.1} h used this week")
+                        trf("{} h used this week", &[&format!("{:.1}", hours)])
                     } else {
-                        format!("no limit · {hours:.1} h used this week")
+                        trf("no limit · {} h used this week", &[&format!("{:.1}", hours)])
                     })
                     .size(12.5)
                     .color(pal.muted),
                 );
             });
-            row(ui, pal, "Transcripts", |ui| {
-                ui.checkbox(&mut d.privacy.save_transcripts, "Keep text transcripts (needed for chat history)");
-                ui.checkbox(&mut d.privacy.private_mode, "Private mode: models see only the app in front")
-                    .on_hover_text("Other apps' windows are blacked out in every frame sent to a model (the menu bar stays).");
+            row(ui, pal, tr("Transcripts"), |ui| {
+                ui.checkbox(&mut d.privacy.save_transcripts, tr("Keep text transcripts (needed for chat history)"));
+                ui.checkbox(&mut d.privacy.private_mode, tr("Private mode: models see only the app in front"))
+                    .on_hover_text(tr("Other apps' windows are blacked out in every frame sent to a model (the menu bar stays)."));
             });
             row(ui, pal, "", |ui| {
                 ui.label(
-                    RichText::new("Screenshots, video and audio are never saved.")
+                    RichText::new(tr("Screenshots, video and audio are never saved."))
                         .size(12.0)
                         .color(pal.faint),
                 );
             });
-            row(ui, pal, "Config file", |ui| {
+            row(ui, pal, tr("Config file"), |ui| {
                 ui.add(egui::Label::new(RichText::new(Config::path().display().to_string()).size(12.0).color(pal.faint)).truncate());
             });
         });
@@ -1295,44 +1376,44 @@ fn model_fields(
                 pal,
                 &mut m.provider,
                 &[
-                    (Provider::Openai, "OpenAI-compatible", "OpenAI, Ollama, vLLM, LM Studio, OpenRouter, Nebius, Groq, …"),
+                    (Provider::Openai, tr("OpenAI-compatible"), tr("OpenAI, Ollama, vLLM, LM Studio, OpenRouter, Nebius, Groq, …")),
                     (Provider::Anthropic, "Anthropic", "Anthropic Messages API"),
                 ],
             );
         });
-        row(ui, pal, "Server URL", |ui| {
+        row(ui, pal, tr("Server URL"), |ui| {
             text(ui, &mut m.base_url, "https://api.example.com/v1", f32::INFINITY);
         });
-        row(ui, pal, "Model", |ui| {
-            text(ui, &mut m.name, "model id", f32::INFINITY);
+        row(ui, pal, tr("Model"), |ui| {
+            text(ui, &mut m.name, tr("model id"), f32::INFINITY);
         });
         row(ui, pal, "", |ui| {
-            ui.checkbox(&mut m.vision, "Can see images");
+            ui.checkbox(&mut m.vision, tr("Can see images"));
         });
-        row(ui, pal, "Tool calls", |ui| {
+        row(ui, pal, tr("Tool calls"), |ui| {
             segmented(
                 ui,
                 pal,
                 &mut m.tool_protocol,
                 &[
-                    (ToolProtocol::Native, "Native", "The server's function calling"),
-                    (ToolProtocol::Hermes, "Hermes tags", "<tool_call> tags in text; works with any model"),
+                    (ToolProtocol::Native, tr("Native"), tr("The server's function calling")),
+                    (ToolProtocol::Hermes, tr("Hermes tags"), tr("<tool_call> tags in text; works with any model")),
                 ],
             );
         });
-        row(ui, pal, "Coordinates", |ui| {
+        row(ui, pal, tr("Coordinates"), |ui| {
             segmented(
                 ui,
                 pal,
                 &mut m.coordinate_space,
                 &[
-                    (CoordinateSpace::Image, "Pixels", "Pixels of the image the model was sent (GPT, Claude, Kimi)"),
-                    (CoordinateSpace::Normalized1000, "0–1000 grid", "Qwen-VL, UI-TARS"),
+                    (CoordinateSpace::Image, tr("Pixels"), tr("Pixels of the image the model was sent (GPT, Claude, Kimi)")),
+                    (CoordinateSpace::Normalized1000, tr("0–1000 grid"), "Qwen-VL, UI-TARS"),
                 ],
             );
         });
-        row(ui, pal, "Limits", |ui| {
-            ui.label(RichText::new("max tokens").size(12.5).color(pal.muted));
+        row(ui, pal, tr("Limits"), |ui| {
+            ui.label(RichText::new(tr("max tokens")).size(12.5).color(pal.muted));
             ui.add(egui::DragValue::new(&mut m.max_tokens).range(64..=65_536).speed(16));
             ui.add_space(8.0);
             ui.label(RichText::new("temperature").size(12.5).color(pal.muted));
@@ -1343,38 +1424,38 @@ fn model_fields(
         });
 
         // Keys: where the key comes from, never the key itself.
-        row(ui, pal, "API key", |ui| {
+        row(ui, pal, tr("API key"), |ui| {
             let src = key_source(m.api_key.as_deref(), &m.api_key_env, m.api_key_file.as_deref());
             ui.label(RichText::new(src).size(12.5).color(pal.muted));
         });
-        row(ui, pal, "Key variable", |ui| {
+        row(ui, pal, tr("Key variable"), |ui| {
             text(ui, &mut m.api_key_env, "OPENAI_API_KEY", 260.0);
         });
-        row(ui, pal, "Key file", |ui| {
-            opt_text(ui, &mut m.api_key_file, "~/.config/open-skydive/provider.key", f32::INFINITY);
+        row(ui, pal, tr("Key file"), |ui| {
+            opt_text(ui, &mut m.api_key_file, "~/.config/varvis/provider.key", f32::INFINITY);
         });
-        row(ui, pal, "New key", |ui| {
+        row(ui, pal, tr("New key"), |ui| {
             ui.add(
                 egui::TextEdit::singleline(new_key)
                     .password(true)
-                    .hint_text("Paste a new key")
+                    .hint_text(tr("Paste a new key"))
                     .desired_width(260.0),
             );
-            if ui.add_enabled(!new_key.trim().is_empty(), egui::Button::new("Save key")).clicked() {
+            if ui.add_enabled(!new_key.trim().is_empty(), egui::Button::new(tr("Save key"))).clicked() {
                 match write_key_file(&m.base_url, new_key.trim()) {
                     Ok(display) => {
                         m.api_key_file = Some(display.clone());
                         m.api_key = None;
-                        *status = Some((format!("Key written to {display}. Press Save to use it."), true));
+                        *status = Some((trf("Key written to {}. Press Save to use it.", &[&display]), true));
                     }
-                    Err(e) => *status = Some((format!("Couldn't write the key: {e:#}"), false)),
+                    Err(e) => *status = Some((trf("Couldn't write the key: {}", &[&format!("{:#}", e)]), false)),
                 }
                 new_key.clear();
             }
         });
         row(ui, pal, "", |ui| {
             let running = matches!(*test.lock(), Test::Running);
-            if ui.add_enabled(!running, egui::Button::new("Test connection")).clicked() {
+            if ui.add_enabled(!running, egui::Button::new(tr("Test connection"))).clicked() {
                 *test.lock() = Test::Running;
                 let cfg = m.clone();
                 let slot = test.clone();
@@ -1394,7 +1475,7 @@ fn model_fields(
                     ui.spinner();
                 }
                 Test::Ok(n) => {
-                    ui.label(RichText::new(format!("Connected · {n} models")).size(12.5).color(pal.accent_text));
+                    ui.label(RichText::new(trf("Connected · {} models", &[&n])).size(12.5).color(pal.accent_text));
                 }
                 Test::Failed(e) => {
                     ui.add(egui::Label::new(RichText::new(e).size(12.0).color(pal.danger)).wrap());
@@ -1407,32 +1488,32 @@ fn model_fields(
 /// Where a key would come from, in words. Never includes the key.
 fn key_source(inline: Option<&str>, env: &str, file: Option<&str>) -> String {
     if inline.is_some_and(|k| !k.is_empty()) {
-        return "Stored in the config file".into();
+        return tr("Stored in the config file").into();
     }
     if !env.is_empty() && std::env::var(env).is_ok_and(|k| !k.trim().is_empty()) {
-        return format!("From the {env} environment variable");
+        return trf("From the {} environment variable", &[&env]);
     }
     if let Some(f) = file.filter(|f| !f.trim().is_empty()) {
         let path = crate::config::expand_home(f);
         return match std::fs::read_to_string(&path) {
-            Ok(k) if !k.trim().is_empty() => format!("From {f}"),
-            Ok(_) => format!("{f} is empty"),
-            Err(_) => format!("{f} not found"),
+            Ok(k) if !k.trim().is_empty() => trf("From {}", &[&f]),
+            Ok(_) => trf("{} is empty", &[&f]),
+            Err(_) => trf("{} not found", &[&f]),
         };
     }
-    "No key (fine for local servers)".into()
+    tr("No key (fine for local servers)").into()
 }
 
-/// Write a key to `~/.config/open-skydive/<host>.key`, readable only by the
+/// Write a key to `~/.config/varvis/<host>.key`, readable only by the
 /// user. Returns the path as written in the config (with `~`).
-fn write_key_file(base_url: &str, key: &str) -> anyhow::Result<String> {
+pub(crate) fn write_key_file(base_url: &str, key: &str) -> anyhow::Result<String> {
     let host: String = host_of(base_url)
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' })
         .collect();
     let host = if host.trim_matches(['-', '.']).is_empty() { "provider".to_string() } else { host };
     let name = format!("{host}.key");
-    let dir = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?.join(".config/open-skydive");
+    let dir = dirs::home_dir().ok_or_else(|| anyhow::anyhow!(tr("no home folder")))?.join(".config/varvis");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(&name);
     let mut opts = std::fs::OpenOptions::new();
@@ -1449,7 +1530,7 @@ fn write_key_file(base_url: &str, key: &str) -> anyhow::Result<String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     }
-    Ok(format!("~/.config/open-skydive/{name}"))
+    Ok(format!("~/.config/varvis/{name}"))
 }
 
 // ----------------------------------------------------------------------
@@ -1471,7 +1552,7 @@ fn server_summary(s: &McpServerConfig) -> String {
             .collect::<Vec<_>>()
             .join(" "),
         (None, Some(url)) => url.clone(),
-        (None, None) => "no command or URL".into(),
+        (None, None) => tr("no command or URL").into(),
     };
     let keys: Vec<&str> = s.env.keys().chain(s.headers.keys()).map(String::as_str).collect();
     if !keys.is_empty() {
@@ -1484,23 +1565,23 @@ fn server_summary(s: &McpServerConfig) -> String {
 fn custom_server(f: &McpForm) -> Result<McpServerConfig, String> {
     let name = f.name.trim();
     if name.is_empty() {
-        return Err("Give the server a name.".into());
+        return Err(tr("Give the server a name.").into());
     }
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err("Server names may use letters, digits, - and _ only.".into());
+        return Err(tr("Server names may use letters, digits, - and _ only.").into());
     }
     let mut s = McpServerConfig { name: name.to_string(), ..Default::default() };
     match f.kind {
         McpKind::Command => {
             let mut words = split_command_line(&f.command_line)?.into_iter();
-            s.command = Some(words.next().ok_or("Enter the command that starts the server.")?);
+            s.command = Some(words.next().ok_or(tr("Enter the command that starts the server."))?);
             s.args = words.collect();
             s.env = parse_pairs(&f.env, '=', "KEY=VALUE")?;
         }
         McpKind::Url => {
             let url = f.url.trim();
             if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err("The URL must start with http:// or https://".into());
+                return Err(tr("The URL must start with http:// or https://").into());
             }
             s.url = Some(url.to_string());
             s.headers = parse_pairs(&f.headers, ':', "Name: value")?;
@@ -1525,7 +1606,7 @@ fn split_command_line(line: &str) -> Result<Vec<String>, String> {
                     match chars.next() {
                         Some('\'') => break,
                         Some(x) => cur.push(x),
-                        None => return Err("Unclosed ' in the command.".into()),
+                        None => return Err(tr("Unclosed ' in the command.").into()),
                     }
                 }
             }
@@ -1540,10 +1621,10 @@ fn split_command_line(line: &str) -> Result<Vec<String>, String> {
                                 cur.push('\\');
                                 cur.push(x);
                             }
-                            None => return Err("Unclosed \" in the command.".into()),
+                            None => return Err(tr("Unclosed \" in the command.").into()),
                         },
                         Some(x) => cur.push(x),
-                        None => return Err("Unclosed \" in the command.".into()),
+                        None => return Err(tr("Unclosed \" in the command.").into()),
                     }
                 }
             }
@@ -1577,10 +1658,10 @@ fn parse_pairs(text: &str, sep: char, form: &str) -> Result<BTreeMap<String, Str
     let mut out = BTreeMap::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let line = line.strip_prefix("export ").unwrap_or(line);
-        let (k, v) = line.split_once(sep).ok_or_else(|| format!("Write each line as {form}: {line:?}"))?;
+        let (k, v) = line.split_once(sep).ok_or_else(|| trf("Write each line as {}: {}", &[&form, &format!("{:?}", line)]))?;
         let k = k.trim();
         if k.is_empty() {
-            return Err(format!("Missing name in {line:?}"));
+            return Err(trf("Missing name in {}", &[&format!("{:?}", line)]));
         }
         let v = v.trim();
         let v = v
@@ -1594,45 +1675,45 @@ fn parse_pairs(text: &str, sep: char, form: &str) -> Result<BTreeMap<String, Str
 }
 
 fn validate(c: &Config) -> Result<(), String> {
-    let mut models = vec![("Model", &c.model)];
+    let mut models = vec![(tr("Model"), &c.model)];
     if let Some(m) = &c.fastest_model {
-        models.push(("Fastest model", m));
+        models.push((tr("Fastest model"), m));
     }
     if let Some(m) = &c.eyes {
-        models.push(("Eyes", m));
+        models.push((tr("Eyes"), m));
     }
     for (what, m) in models {
         if !(m.base_url.starts_with("http://") || m.base_url.starts_with("https://")) {
-            return Err(format!("{what}: the server URL must start with http:// or https://"));
+            return Err(trf("{}: the server URL must start with http:// or https://", &[&what]));
         }
         if m.name.trim().is_empty() {
-            return Err(format!("{what}: enter a model name"));
+            return Err(trf("{}: enter a model name", &[&what]));
         }
     }
     if c.voice.enabled && c.voice.engine == SpeechEngine::Api && !c.voice.base_url.starts_with("http") {
-        return Err("Voice: the server URL must start with http:// or https://".into());
+        return Err(tr("Voice: the server URL must start with http:// or https://").into());
     }
     for (name, v) in [("background", &c.overlay.background), ("text", &c.overlay.text), ("accent", &c.overlay.accent)] {
         if parse_hex_color(v).is_none() {
-            return Err(format!("Overlay {name} color must look like #RRGGBB or #RRGGBBAA"));
+            return Err(trf("Overlay {} color must look like #RRGGBB or #RRGGBBAA", &[&name]));
         }
     }
     if crate::watch::Hotkey::parse(&c.behavior.hotkey).is_none() {
-        return Err("Shortcut: use a form like cmd+shift+space".into());
+        return Err(tr("Shortcut: use a form like cmd+shift+space").into());
     }
     let mut names = std::collections::HashSet::new();
     for s in &c.mcp.servers {
         if s.name.trim().is_empty() {
-            return Err("MCP: every server needs a name".into());
+            return Err(tr("MCP: every server needs a name").into());
         }
         if !names.insert(s.name.as_str()) {
-            return Err(format!("MCP: two servers are named {}", s.name));
+            return Err(trf("MCP: two servers are named {}", &[&s.name]));
         }
         match (&s.command, &s.url) {
             (Some(cmd), _) if !cmd.trim().is_empty() => {}
             (_, Some(url)) if url.starts_with("http://") || url.starts_with("https://") => {}
-            (_, Some(_)) => return Err(format!("MCP {}: the URL must start with http:// or https://", s.name)),
-            _ => return Err(format!("MCP {}: give a command or a URL", s.name)),
+            (_, Some(_)) => return Err(trf("MCP {}: the URL must start with http:// or https://", &[&s.name])),
+            _ => return Err(trf("MCP {}: give a command or a URL", &[&s.name])),
         }
     }
     Ok(())
@@ -1683,7 +1764,7 @@ fn row(ui: &mut Ui, pal: &Palette, label: &str, add: impl FnOnce(&mut Ui)) {
 /// quiet zone scanners need.
 fn qr(ui: &mut Ui, data: &str, size: f32) {
     let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
-        ui.label("(link too long for a QR code)");
+        ui.label(tr("(link too long for a QR code)"));
         return;
     };
     let n = code.width();
@@ -1727,7 +1808,7 @@ mod tests {
     fn key_source_never_leaks_key() {
         let s = key_source(Some("sk-secret"), "X", None);
         assert!(!s.contains("sk-secret"));
-        assert_eq!(key_source(None, "OPEN_SKYDIVE_TEST_UNSET_VAR", None), "No key (fine for local servers)");
+        assert_eq!(key_source(None, "VARVIS_TEST_UNSET_VAR", None), "No key (fine for local servers)");
     }
 
     #[test]

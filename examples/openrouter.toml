@@ -1,5 +1,5 @@
 # OpenRouter: hundreds of models behind one key. export OPENROUTER_API_KEY=...
-# If a model rejects native tools, Open Skydive switches to Hermes tags by itself.
+# If a model rejects native tools, Varvis switches to Hermes tags by itself.
 
 [model]
 provider = "openai"

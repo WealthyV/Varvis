@@ -234,7 +234,8 @@ pub fn start(shared: Arc<Shared>) {
                 tick += 1;
                 // A phone watching the screen counts as work: the Mac mustn't sleep under it.
                 let working = shared.running.load(Ordering::Relaxed)
-                    || shared.live.load(Ordering::Relaxed)
+                    // A full-duplex microphone is on all day; only its work counts.
+                    || (shared.live.load(Ordering::Relaxed) && !shared.config.read().realtime.full_duplex())
                     || crate::phone::connected();
                 let now = Instant::now();
                 if working {

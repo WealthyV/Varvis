@@ -16,7 +16,6 @@ pub struct Palette {
     pub accent: Color32,
     pub accent_soft: Color32,
     pub accent_text: Color32,
-    pub navy: Color32,
     /// Primary round buttons (send/stop): black in light mode, white in dark.
     pub primary: Color32,
     pub on_primary: Color32,
@@ -47,7 +46,6 @@ impl Palette {
                 accent: SKY,
                 accent_soft: Color32::from_rgba_unmultiplied(0x3B, 0x82, 0xF6, 46),
                 accent_text: Color32::from_rgb(0x93, 0xC5, 0xFD),
-                navy: Color32::from_rgb(0x1E, 0x3A, 0x8A),
                 primary: Color32::WHITE,
                 on_primary: Color32::BLACK,
                 disabled: Color32::from_rgb(0x4A, 0x4A, 0x4A),
@@ -70,7 +68,6 @@ impl Palette {
                 accent: ACCENT,
                 accent_soft: Color32::from_rgb(0xE8, 0xF1, 0xFE),
                 accent_text: Color32::from_rgb(0x1D, 0x4E, 0xD8),
-                navy: NAVY,
                 primary: Color32::BLACK,
                 on_primary: Color32::WHITE,
                 disabled: Color32::from_rgb(0xD7, 0xD7, 0xD7),

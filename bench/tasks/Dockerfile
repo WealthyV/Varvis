@@ -1,4 +1,4 @@
-# A Linux desktop in a box for `open-skydive --bench-tasks`: an X11 screen
+# A Linux desktop in a box for `varvis --bench-tasks`: an X11 screen
 # (Xvfb), a small window manager, and what the app needs to build and run.
 # The source is mounted at /src when the container runs (see
 # scripts/bench-tasks-docker.sh), so the image holds no code and no keys.
@@ -14,5 +14,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV DISPLAY=:99 \
     LIBGL_ALWAYS_SOFTWARE=1 \
-    OPEN_SKYDIVE_INPUT=enigo
+    VARVIS_INPUT=enigo
 WORKDIR /src

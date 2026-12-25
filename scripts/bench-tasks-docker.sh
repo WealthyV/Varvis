@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the task benchmark (open-skydive --bench-tasks) on a Linux desktop in
+# Run the task benchmark (varvis --bench-tasks) on a Linux desktop in
 # Docker, so it never touches your own screen, mouse or files.
 #
 #   scripts/bench-tasks-docker.sh [--bench-tasks options, e.g. --only form,drag --repeat 3]
@@ -16,8 +16,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 case "$(uname)" in
-  Darwin) default_cfg="$HOME/Library/Application Support/open-skydive/config.toml" ;;
-  *) default_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/open-skydive/config.toml" ;;
+  Darwin) default_cfg="$HOME/Library/Application Support/varvis/config.toml" ;;
+  *) default_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/varvis/config.toml" ;;
 esac
 cfg="${BENCH_CONFIG:-$default_cfg}"
 out="${BENCH_OUT:-$root/target/bench-tasks}"
@@ -57,7 +57,7 @@ fi
   printf '\n[voice]\nspeak_replies = false\n'
 } > "$work/config/config.toml"
 
-docker build -q -t open-skydive-bench "$root/bench/tasks" > /dev/null
+docker build -q -t varvis-bench "$root/bench/tasks" > /dev/null
 # One build cache per checkout: every checkout is /src inside, so a shared
 # cache could take another checkout's newer build for this one's.
 cache="osk-bench-target-$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
@@ -69,15 +69,15 @@ docker run --rm --init \
   -v "$work/config":/bench-config \
   -v "$key_file":/run/bench/model.key:ro \
   -v "$out":/out \
-  -e OPEN_SKYDIVE_CONFIG_DIR=/bench-config \
-  -e OPEN_SKYDIVE_DATA_DIR=/out \
-  -e RUST_LOG="${RUST_LOG:-open_skydive=warn}" \
-  open-skydive-bench bash -c '
+  -e VARVIS_CONFIG_DIR=/bench-config \
+  -e VARVIS_DATA_DIR=/out \
+  -e RUST_LOG="${RUST_LOG:-varvis=warn}" \
+  varvis-bench bash -c '
     set -e
     Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
     sleep 1
     openbox >/dev/null 2>&1 &
     sleep 1
     cargo build --release -q
-    exec target/release/open-skydive --bench-tasks "$@"
+    exec target/release/varvis --bench-tasks "$@"
   ' bench "$@"

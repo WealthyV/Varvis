@@ -47,19 +47,19 @@ pub struct Review {
 impl Review {
     /// "3s" while counting down; "OK?" when it waits for the user.
     pub fn short(&self) -> String {
-        if self.waits { "OK?".into() } else { format!("{:.0}s", self.remaining().as_secs_f32().ceil()) }
+        if self.waits { crate::i18n::tr("OK?").into() } else { format!("{:.0}s", self.remaining().as_secs_f32().ceil()) }
     }
     /// The line under the card.
     pub fn hint(&self) -> String {
         if self.waits {
-            "Waiting for your OK".into()
+            crate::i18n::tr("Waiting for your OK").into()
         } else {
-            format!("Continuing in {:.0}s", self.remaining().as_secs_f32().ceil())
+            crate::i18n::trf("Continuing in {}s", &[&format!("{:.0}", self.remaining().as_secs_f32().ceil())])
         }
     }
     /// The approve button's word.
     pub fn go(&self) -> &'static str {
-        if self.waits { "Approve" } else { "Continue" }
+        if self.waits { crate::i18n::tr("Approve") } else { crate::i18n::tr("Continue") }
     }
     pub fn remaining(&self) -> Duration {
         self.duration.saturating_sub(self.started.elapsed())
@@ -213,6 +213,9 @@ pub struct Shared {
     pub mic_tap: Mutex<Option<MicTap>>,
     /// A live realtime-model session is running.
     pub live: AtomicBool,
+    /// That session was opened by typing: no microphone, and it closes by
+    /// itself once nothing more is asked.
+    pub typed_call: AtomicBool,
     /// Where the agent last put the cursor (screen points).
     pub agent_x: AtomicI32,
     pub agent_y: AtomicI32,
@@ -246,6 +249,7 @@ impl Shared {
             request: Mutex::new(String::new()),
             mic_tap: Mutex::new(None),
             live: AtomicBool::new(false),
+            typed_call: AtomicBool::new(false),
             agent_x: AtomicI32::new(0),
             agent_y: AtomicI32::new(0),
             agent_cursor_visible: AtomicBool::new(false),
@@ -309,6 +313,11 @@ impl Shared {
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         self.repaint();
+    }
+
+    /// The user is on a call: a live session with a microphone.
+    pub fn on_call(&self) -> bool {
+        self.live.load(Ordering::SeqCst) && !self.typed_call.load(Ordering::SeqCst)
     }
 
     pub fn stop_requested(&self) -> bool {

@@ -1,14 +1,22 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="[[en]]">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Skydive">
+<meta name="apple-mobile-web-app-title" content="Varvis">
 <meta name="theme-color" content="#07090f">
-<title>Open Skydive</title>
+<title>Varvis</title>
+<script>
+  // The icon needs the same key as the page.
+  for (const rel of ["icon", "apple-touch-icon"]) {
+    const l = document.createElement("link");
+    l.rel = rel; l.href = "icon.png" + location.search;
+    document.head.append(l);
+  }
+</script>
 <style>
   :root {
     --bg: #07090f; --card: rgba(255,255,255,.06); --line: rgba(255,255,255,.09);
@@ -153,66 +161,68 @@
   .controls label { display: block; text-align: center; font-size: 11px; color: var(--faint); margin-top: 6px; }
   .end { background: var(--red); color: #fff; box-shadow: 0 6px 22px rgba(255,90,95,.35); }
   .round.muted { background: #fff; color: #07090f; }
+  /* Direct control is off on the Mac: no button for it. */
+  body:not(.candirect) :is(#ctl1, #ctl3, .controls div:has(> #ctl2)) { display: none; }
 </style>
 </head>
 <body>
 <div class="top">
-  <div class="brand">Skydive</div>
-  <div class="pill"><span class="dot" id="dot"></span><span id="status">Connecting…</span></div>
+  <div class="brand">Varvis</div>
+  <div class="pill"><span class="dot" id="dot"></span><span id="status">[[Connecting…]]</span></div>
 </div>
 
 <div class="screen" id="screen">
   <img id="img" alt="">
-  <div class="empty" id="empty">Waiting for your Mac's screen…</div>
-  <div class="tag" id="tag" style="display:none"><i></i><span id="age">Live</span></div>
+  <div class="empty" id="empty">[[Waiting for your Mac's screen…]]</div>
+  <div class="tag" id="tag" style="display:none"><i></i><span id="age">[[Live]]</span></div>
   <div class="btns">
-    <button id="snd" title="Play the Mac's sound here"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="w" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5m0-5l-5 5" style="display:none"/></svg></button>
-    <button id="ctl3" class="ctl3" title="Control the Mac with taps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-1a6 6 0 0 1-4.7-2.3L4.6 15a1.5 1.5 0 0 1 2.3-1.9L9 15"/></svg></button>
-    <button id="big" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button id="snd" title="[[Play the Mac's sound here]]"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="w" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5m0-5l-5 5" style="display:none"/></svg></button>
+    <button id="ctl3" class="ctl3" title="[[Control the Mac with taps]]"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-1a6 6 0 0 1-4.7-2.3L4.6 15a1.5 1.5 0 0 1 2.3-1.9L9 15"/></svg></button>
+    <button id="big" title="[[Full screen]]"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   </div>
-  <div class="hint">Tap to click</div>
-  <div class="zoomhint" id="zoomhint">Pinch or double-tap to zoom</div>
+  <div class="hint">[[Tap to click]]</div>
+  <div class="zoomhint" id="zoomhint">[[Pinch or double-tap to zoom]]</div>
 </div>
 
-<div class="lidtip" id="lidtip">Closing the lid will put your Mac to sleep. To keep it working, turn on <b>Keep working with the lid closed</b> in Open Skydive → Settings → Behavior, and keep it on power.</div>
+<div class="lidtip" id="lidtip">[[Closing the lid will put your Mac to sleep. To keep it working, turn on “Keep working with the lid closed” in Varvis → Settings → Behavior, and keep it on power.]]</div>
 
 <div class="review" id="review">
   <b id="rwhat"></b><small id="rwhy"></small>
-  <div class="row"><button class="no" id="cancel">Cancel</button><button class="ok" id="approve">Approve</button></div>
+  <div class="row"><button class="no" id="cancel">[[Cancel]]</button><button class="ok" id="approve">[[Approve]]</button></div>
 </div>
 <div class="note" id="note"></div>
-<div class="note away" id="away">Open on another page or phone.<button id="usehere">Use here</button></div>
+<div class="note away" id="away">[[Open on another page or phone.]]<button id="usehere">[[Use here]]</button></div>
 
 <div class="stage">
   <div class="orbWrap" id="orbWrap"><div class="halo"></div><div class="halo b"></div><div class="orb idle" id="orb"></div></div>
-  <div class="say" id="say">Connecting…</div>
+  <div class="say" id="say">[[Connecting…]]</div>
   <div class="caption" id="caption"></div>
 </div>
 
-<div class="chat" id="chat"><div class="welcome"><b>Your Mac, in your pocket</b>Call Skydive and say what you need, or type it below.</div></div>
+<div class="chat" id="chat"><div class="welcome"><b>[[Your Mac, in your pocket]]</b>[[Call Varvis and say what you need, or type it below.]]</div></div>
 
 <div class="keys" id="keys">
-  <button data-k="enter">Return</button><button data-k="backspace">⌫</button><button data-k="tab">Tab</button>
+  <button data-k="enter">[[Return]]</button><button data-k="backspace">⌫</button><button data-k="tab">Tab</button>
   <button data-k="escape">Esc</button><button data-k="cmd+a">⌘A</button><button data-k="cmd+c">⌘C</button>
-  <button data-k="cmd+v">⌘V</button><button data-k="cmd+tab">⌘Tab</button><button data-sc="5">Scroll ↑</button><button data-sc="-5">Scroll ↓</button>
+  <button data-k="cmd+v">⌘V</button><button data-k="cmd+tab">⌘Tab</button><button data-sc="5">[[Scroll ↑]]</button><button data-sc="-5">[[Scroll ↓]]</button>
 </div>
 
 <div class="bottom">
   <div class="composer" id="composer">
-    <button class="round" id="ctl1" title="Control the Mac with taps">
+    <button class="round" id="ctl1" title="[[Control the Mac with taps]]">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-1a6 6 0 0 1-4.7-2.3L4.6 15a1.5 1.5 0 0 1 2.3-1.9L9 15"/></svg>
     </button>
-    <form id="form" action="#"><input id="text" placeholder="Ask Skydive…" autocomplete="off" enterkeyhint="send">
-      <button class="sendBtn" id="sendBtn" type="submit" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button></form>
-    <button class="round callBtn" id="call" title="Call">
+    <form id="form" action="#"><input id="text" placeholder="[[Ask Varvis…]]" autocomplete="off" enterkeyhint="send">
+      <button class="sendBtn" id="sendBtn" type="submit" title="[[Send]]"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button></form>
+    <button class="round callBtn" id="call" title="[[Call]]">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z"/></svg>
     </button>
   </div>
   <div class="controls">
-    <div><button class="round" id="mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><label>Mute</label></div>
-    <div><button class="round end" id="end"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 9c-2.4 0-4.6.5-6.6 1.4-.6.3-1 .9-1 1.6v2.3c0 .7.7 1.2 1.4 1l2.6-.8c.5-.2.9-.6.9-1.2v-1.6a13 13 0 0 1 5.4 0v1.6c0 .6.4 1 .9 1.2l2.6.8c.7.2 1.4-.3 1.4-1V12c0-.7-.4-1.3-1-1.6A16 16 0 0 0 12 9z"/></svg></button><label>End</label></div>
-    <div><button class="round" id="ctl2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-1a6 6 0 0 1-4.7-2.3L4.6 15a1.5 1.5 0 0 1 2.3-1.9L9 15"/></svg></button><label>Control</label></div>
-    <div><button class="round" id="stop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button><label>Stop task</label></div>
+    <div><button class="round" id="mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><label>[[Mute]]</label></div>
+    <div><button class="round end" id="end"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 9c-2.4 0-4.6.5-6.6 1.4-.6.3-1 .9-1 1.6v2.3c0 .7.7 1.2 1.4 1l2.6-.8c.5-.2.9-.6.9-1.2v-1.6a13 13 0 0 1 5.4 0v1.6c0 .6.4 1 .9 1.2l2.6.8c.7.2 1.4-.3 1.4-1V12c0-.7-.4-1.3-1-1.6A16 16 0 0 0 12 9z"/></svg></button><label>[[End]]</label></div>
+    <div><button class="round" id="ctl2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-1a6 6 0 0 1-4.7-2.3L4.6 15a1.5 1.5 0 0 1 2.3-1.9L9 15"/></svg></button><label>[[Control]]</label></div>
+    <div><button class="round" id="stop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button><label>[[Stop task]]</label></div>
   </div>
 </div>
 
@@ -238,13 +248,13 @@ function connect(take) {
   const q = location.search + (take ? (location.search ? "&" : "?") + "take=1" : "");
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws" + q);
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { setStatus("Connected", "ok"); if (soundOn) send({ t: "sound", on: true }); };
+  ws.onopen = () => { setStatus("[[Connected]]", "ok"); if (soundOn) send({ t: "sound", on: true }); };
   ws.onclose = ev => {
     if (inCall) endCall(false);
     // Another page took over: wait for a tap, or the two pages would keep
     // pushing each other off.
-    if (ev.code === 4000) { setStatus("Open elsewhere", ""); $("away").style.display = "block"; return; }
-    setStatus("Reconnecting…", ""); setTimeout(() => connect(false), 1500);
+    if (ev.code === 4000) { setStatus("[[Open elsewhere]]", ""); $("away").style.display = "block"; return; }
+    setStatus("[[Reconnecting…]]", ""); setTimeout(() => connect(false), 1500);
   };
   ws.onmessage = ev => {
     if (typeof ev.data === "string") return onText(JSON.parse(ev.data));
@@ -268,13 +278,15 @@ function onText(m) {
   if (m.t === "flush") return flushVoice();
   if (m.t !== "state") return;
   state = m;
-  setStatus(m.review ? "Needs you" : m.status, m.review ? "wait" : m.working || m.live ? "busy" : "ok");
-  $("age").textContent = m.screen_age > 5 ? "Still for " + m.screen_age + " s" : "Live";
+  document.body.classList.toggle("candirect", !!m.direct);
+  if (control && !m.direct) setControl(false);
+  setStatus(m.review ? "[[Needs you]]" : m.status, m.review ? "wait" : m.working || m.live ? "busy" : "ok");
+  $("age").textContent = m.screen_age > 5 ? "[[Still for {} s]]".replace("{}", m.screen_age) : "[[Live]]";
   $("lidtip").classList.toggle("show", m.lid_ok === false);
   const r = $("review");
   if (m.review) { $("rwhat").textContent = m.review.what; $("rwhy").textContent = m.review.why; r.classList.add("show"); }
   else r.classList.remove("show");
-  if (inCall && !m.phone_call && !m.live && Date.now() - callAt > 8000) { endCall(false); note("The call ended."); }
+  if (inCall && !m.phone_call && !m.live && Date.now() - callAt > 8000) { endCall(false); note("[[The call ended.]]"); }
   const key = JSON.stringify(m.feed);
   if (key !== shownFeed) { shownFeed = key; renderChat(m.feed); renderCaption(m.feed); }
 }
@@ -300,13 +312,13 @@ function setControl(on) {
   document.body.classList.toggle("control", on);
   $("screen").classList.toggle("control", on);
   $("ctl1").classList.toggle("on", on); $("ctl2").classList.toggle("on", on); $("ctl3").classList.toggle("on", on);
-  $("zoomhint").textContent = on ? "Tap to click · pinch to zoom" : "Pinch or double-tap to zoom";
+  $("zoomhint").textContent = on ? "[[Tap to click · pinch to zoom]]" : "[[Pinch or double-tap to zoom]]";
   placeholder();
 }
 $("ctl1").onclick = $("ctl2").onclick = () => setControl(!control);
 $("ctl3").onclick = e => { e.stopPropagation(); setControl(!control); };
 function placeholder() {
-  $("text").placeholder = inCall ? "Type to Skydive…" : control ? "Type on your Mac…" : "Ask Skydive…";
+  $("text").placeholder = inCall ? "[[Type to Varvis…]]" : control ? "[[Type on your Mac…]]" : "[[Ask Varvis…]]";
 }
 
 // ---- Full screen, with pinch and double-tap zoom ----
@@ -380,7 +392,7 @@ $("form").addEventListener("submit", e => {
   e.preventDefault();
   const box = $("text"), t = box.value.trim();
   if (!t) return;
-  if (!ws || ws.readyState !== 1) return note("Not connected to your Mac yet. It'll reconnect in a moment.");
+  if (!ws || ws.readyState !== 1) return note("[[Not connected to your Mac yet. It'll reconnect in a moment.]]");
   send(control && !inCall ? { t: "type", text: t } : { t: "task", text: t });
   box.value = ""; $("composer").classList.remove("typing");
   if (!inCall) box.blur();
@@ -401,7 +413,7 @@ function audio(kind) {
 }
 
 // ---- The Mac's sound (songs, videos) ----
-let soundOn = localStorage.getItem("skydive.sound") === "1", soundAt = 0;
+let soundOn = localStorage.getItem("varvis.sound") === "1", soundAt = 0;
 function showSound() {
   $("snd").classList.toggle("on", soundOn);
   $("snd").querySelector(".w").style.display = soundOn ? "" : "none";
@@ -410,7 +422,7 @@ function showSound() {
 $("snd").onclick = e => {
   e.stopPropagation();
   soundOn = !soundOn;
-  localStorage.setItem("skydive.sound", soundOn ? "1" : "0");
+  localStorage.setItem("varvis.sound", soundOn ? "1" : "0");
   if (soundOn) audio(inCall ? "play-and-record" : "playback");
   soundAt = 0;
   send({ t: "sound", on: soundOn });
@@ -439,12 +451,12 @@ let ctx, micStream, micNode, playAt = 0, playing = [], wake = null, callAt = 0;
 let micLevel = 0, voiceLevel = 0, voiceUntil = 0, micSent = 0, micWatch = null;
 
 async function startCall() {
-  if (!window.isSecureContext || !navigator.mediaDevices) return note("The call needs the HTTPS link (Tailscale).");
+  if (!window.isSecureContext || !navigator.mediaDevices) return note("[[The call needs the HTTPS link (Tailscale).]]");
   // Made and resumed inside the tap: iOS only starts audio from a gesture.
   audio("play-and-record");
   try {
     micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-  } catch (e) { return note("Microphone: " + e.message); }
+  } catch (e) { return note("[[Microphone: {}]]".replace("{}", e.message)); }
   // Turning the microphone on can pause audio on iPhone: start it again.
   if (ctx.state !== "running") { try { await ctx.resume(); } catch (_) {} }
   ctx.onstatechange = () => { if (inCall && ctx.state !== "running") ctx.resume().catch(() => {}); };
@@ -473,7 +485,7 @@ async function startCall() {
   let last = 0;
   micWatch = setInterval(() => {
     if (!inCall) return clearInterval(micWatch);
-    if (!muted && micSent === last) { ctx.resume().catch(() => {}); note("Your microphone isn't sending (audio " + ctx.state + "). End and call again."); }
+    if (!muted && micSent === last) { ctx.resume().catch(() => {}); note("[[Your microphone isn't sending. End and call again.]]"); }
     last = micSent;
   }, 2500);
 }
@@ -508,7 +520,7 @@ function playVoice(buf) {
 function flushVoice() { playing.forEach(s => { try { s.stop(); } catch (_) {} }); playing = []; playAt = 0; voiceUntil = 0; }
 
 $("call").onclick = () => startCall();
-// While Skydive talks, your microphone is held back (its own voice would come
+// While Varvis talks, your microphone is held back (its own voice would come
 // back through the speaker and cut it off). Tap the orb to cut in.
 $("orbWrap").onclick = () => {
   if (!inCall || performance.now() >= voiceUntil) return;
@@ -527,12 +539,12 @@ function frame() {
   orb.style.transform = "scale(" + (1 + shown * 0.28).toFixed(3) + ")";
   const busy = state.working && !speaking;
   orb.className = "orb" + (!inCall ? " idle" : busy ? " thinking" : "");
-  $("say").textContent = !inCall ? "" : speaking ? "Speaking · tap to cut in" : muted ? "Muted" : state.review ? "Waiting for you" :
-    state.working && state.status && state.status !== "Working" ? state.status : state.live ? "Listening" : "Connecting…";
+  $("say").textContent = !inCall ? "" : speaking ? "[[Speaking · tap to cut in]]" : muted ? "[[Muted]]" : state.review ? "[[Waiting for you]]" :
+    state.busy ? state.status : state.live ? "[[Listening]]" : "[[Connecting…]]";
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-$("usehere").onclick = () => { $("away").style.display = "none"; setStatus("Connecting…", ""); connect(true); };
+$("usehere").onclick = () => { $("away").style.display = "none"; setStatus("[[Connecting…]]", ""); connect(true); };
 connect(true);
 </script>
 </body>

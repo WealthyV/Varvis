@@ -137,6 +137,11 @@ pub fn hold_reviews() -> bool {
     PHONE_TASK.load(SeqCst) && connected()
 }
 
+/// The call is the phone's: its microphone and its speaker.
+pub fn on_call() -> bool {
+    PHONE_CALL.load(SeqCst)
+}
+
 /// Send the model's voice to the phone, if the call is the phone's.
 /// Returns false to play it on the Mac instead.
 pub fn play(pcm: &[i16], rate: u32) -> bool {
@@ -295,7 +300,7 @@ fn listen(shared: Arc<Shared>, agent: Sender<AgentCmd>, feed: Arc<LiveFeed>) {
                 SESSION.fetch_add(1, SeqCst);
                 log::info!("phone: stopped");
             }
-            set_status("Off");
+            set_status(crate::i18n::tr("Off"));
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
@@ -305,12 +310,12 @@ fn listen(shared: Arc<Shared>, agent: Sender<AgentCmd>, feed: Arc<LiveFeed>) {
             match TcpListener::bind((host, want.1)).and_then(|l| l.set_nonblocking(true).map(|_| l)) {
                 Ok(l) => {
                     log::info!("phone: serving on {host}:{}", want.1);
-                    set_status(format!("Serving on {host}:{}", want.1));
+                    set_status(crate::i18n::trf("Serving on {}:{}", &[&host, &want.1]));
                     bound = Some((l, want));
                 }
                 Err(e) => {
                     log::warn!("phone: can't listen on {host}:{}: {e}", want.1);
-                    set_status(format!("Can't use port {}: {e}", want.1));
+                    set_status(crate::i18n::trf("Can't use port {}: {}", &[&want.1, &e]));
                     std::thread::sleep(Duration::from_secs(5));
                     continue;
                 }
@@ -410,38 +415,44 @@ fn admit(access: PhoneAccess, key_ok: bool, who: Option<&str>, owner: Option<&st
 fn refused_page(why: Refused) -> String {
     let (title, text) = match why {
         Refused::SignIn => (
-            "Sign in to Tailscale on this phone",
-            "This page opens for the Tailscale account this Mac uses. Open the Tailscale app on this phone, \
+            crate::i18n::tr("Sign in to Tailscale on this phone"),
+            crate::i18n::tr("This page opens for the Tailscale account this Mac uses. Open the Tailscale app on this phone, \
              sign in with the same account and turn it on, then reload. Or scan the QR code in \
-             Open Skydive → Settings → Phone.",
+             Varvis → Settings → Phone."),
         ),
         Refused::OtherAccount => (
-            "This phone uses another Tailscale account",
-            "This page opens for the Tailscale account this Mac uses. Sign in to that account in the \
-             Tailscale app on this phone, then reload. Or scan the QR code in Open Skydive → Settings → Phone.",
+            crate::i18n::tr("This phone uses another Tailscale account"),
+            crate::i18n::tr("This page opens for the Tailscale account this Mac uses. Sign in to that account in the \
+             Tailscale app on this phone, then reload. Or scan the QR code in Varvis → Settings → Phone."),
         ),
         Refused::Key => (
-            "This link needs its key",
-            "Scan the QR code in Open Skydive → Settings → Phone, or open the link copied from there.",
+            crate::i18n::tr("This link needs its key"),
+            crate::i18n::tr("Scan the QR code in Varvis → Settings → Phone, or open the link copied from there."),
         ),
     };
+    let reload = crate::i18n::tr("Reload");
     format!(
         "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
-         <title>Open Skydive</title><style>body{{margin:0;min-height:100vh;display:grid;place-items:center;\
+         <title>Varvis</title><style>body{{margin:0;min-height:100vh;display:grid;place-items:center;\
          background:#0b0d12;color:#e8eaf0;font:16px/1.5 -apple-system,system-ui,sans-serif}}main{{max-width:22rem;\
          padding:2rem}}h1{{font-size:1.25rem;margin:0 0 .75rem}}p{{color:#a4aab8;margin:0 0 1.5rem}}button{{font:inherit;\
          padding:.7rem 1.4rem;border:0;border-radius:999px;background:#3b82f6;color:#fff}}</style></head><body><main>\
-         <h1>{title}</h1><p>{text}</p><button onclick=\"location.reload()\">Reload</button></main></body></html>"
+         <h1>{title}</h1><p>{text}</p><button onclick=\"location.reload()\">{reload}</button></main></body></html>"
     )
 }
 
-fn respond(mut stream: TcpStream, code: &str, kind: &str, body: &str) -> Result<()> {
+fn respond(stream: TcpStream, code: &str, kind: &str, body: &str) -> Result<()> {
+    respond_bytes(stream, code, kind, body.as_bytes())
+}
+
+fn respond_bytes(mut stream: TcpStream, code: &str, kind: &str, body: &[u8]) -> Result<()> {
     write!(
         stream,
         "HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
-         X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
+         X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
+    stream.write_all(body)?;
     Ok(())
 }
 
@@ -494,7 +505,8 @@ fn serve(stream: TcpStream, shared: &Shared, agent: &Sender<AgentCmd>, feed: &Li
     let mut s = stream;
     let _ = s.read(&mut vec![0; req.head_len]);
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/") | ("GET", "/index.html") => respond(s, "200 OK", "text/html; charset=utf-8", PAGE),
+        ("GET", "/") | ("GET", "/index.html") => respond(s, "200 OK", "text/html; charset=utf-8", &crate::i18n::page(PAGE)),
+        ("GET", "/icon.png") => respond_bytes(s, "200 OK", "image/png", &crate::ui::icons::phone_icon()),
         _ => respond(s, "404 Not Found", "text/plain", "not found"),
     }
 }
@@ -517,9 +529,9 @@ fn session(mut ws: WebSocket<TcpStream>, shared: &Shared, agent: &Sender<AgentCm
     #[cfg(target_os = "macos")]
     let mut sound_failed = false;
     CONNECTED.store(true, SeqCst);
-    set_status("Phone connected");
+    set_status(crate::i18n::tr("Phone connected"));
     log::info!("phone: connected");
-    shared.push_feed(FeedKind::System, "Phone connected: it sees the screen.");
+    shared.push_feed(FeedKind::System, crate::i18n::tr("Phone connected: it sees the screen."));
 
     let gap = Duration::from_secs_f32(1.0 / FPS);
     let mut last_frame: Option<Instant> = None;
@@ -646,12 +658,12 @@ fn session(mut ws: WebSocket<TcpStream>, shared: &Shared, agent: &Sender<AgentCm
         *AUDIO.lock() = None;
         CONNECTED.store(false, SeqCst);
         PHONE_TASK.store(false, SeqCst);
-        set_status("Waiting for the phone");
+        set_status(crate::i18n::tr("Waiting for the phone"));
         if PHONE_CALL.swap(false, SeqCst) {
             // The phone was the microphone and the speaker.
             let _ = agent.send(AgentCmd::Live(false));
         }
-        shared.push_feed(FeedKind::System, "Phone disconnected.");
+        shared.push_feed(FeedKind::System, crate::i18n::tr("Phone disconnected."));
     }
     let _ = ws.close((end == TOOK_OVER).then(taken_over));
     let _ = ws.flush();
@@ -692,7 +704,7 @@ fn mic(b: &[u8], shared: &Shared) {
     MIC_IN.fetch_add(1, SeqCst);
     let mut early = EARLY_MIC.lock();
     match shared.mic_tap.lock().clone() {
-        Some(_) if echo_likely() => {
+        Some(_) if echo_likely() && !crate::speech::echo_free() => {
             early.clear();
             ECHO_HELD.fetch_add(1, SeqCst);
         }
@@ -716,12 +728,12 @@ fn mic(b: &[u8], shared: &Shared) {
 fn status_text(shared: &Shared) -> String {
     let working = shared.running.load(SeqCst);
     match shared.status() {
-        Status::Idle | Status::Listening if !working => "Ready".into(),
-        Status::Idle | Status::Listening => "Working".into(),
-        Status::Thinking => "Thinking".into(),
+        Status::Idle | Status::Listening if !working => crate::i18n::tr("Ready").into(),
+        Status::Idle | Status::Listening => crate::i18n::tr("Working").into(),
+        Status::Thinking => crate::i18n::tr("Thinking").into(),
         Status::Acting(a) => a,
-        Status::Review(_) => "Waiting for you".into(),
-        Status::Paused => "Paused: you're in control".into(),
+        Status::Review(_) => crate::i18n::tr("Waiting for you").into(),
+        Status::Paused => crate::i18n::tr("Paused: you're in control").into(),
     }
 }
 
@@ -753,7 +765,9 @@ fn state(shared: &Shared) -> Value {
         "t": "state",
         "status": status_text(shared),
         "working": shared.running.load(SeqCst),
-        "live": shared.live.load(SeqCst),
+        "busy": !matches!(shared.status(), Status::Idle | Status::Listening),
+        "direct": shared.config.read().phone.direct_control,
+        "live": shared.on_call(),
         "phone_call": PHONE_CALL.load(SeqCst),
         "lid_ok": crate::awake::lid_ready(),
         "mic_in": MIC_IN.load(SeqCst),
@@ -766,10 +780,14 @@ fn state(shared: &Shared) -> Value {
 /// Run one command from the page. Returns a note to show there.
 fn command(v: &Value, shared: &Shared, agent: &Sender<AgentCmd>, feed: &LiveFeed) -> Option<String> {
     let text = v["text"].as_str().unwrap_or("").trim().to_string();
-    match v["t"].as_str()? {
+    let kind = v["t"].as_str()?;
+    if matches!(kind, "tap" | "scroll" | "type" | "key") && !shared.config.read().phone.direct_control {
+        return Some(crate::i18n::tr("Direct control from the phone is off. Turn it on in Varvis \u{2192} Settings \u{2192} Phone.").into());
+    }
+    match kind {
         "task" if !text.is_empty() => {
             // In a call, typed words go into the call (as if said); otherwise they start a task.
-            if shared.live.load(SeqCst) {
+            if shared.on_call() {
                 log::info!("phone: typed into the call");
                 let _ = agent.send(AgentCmd::Message(text));
                 return None;
@@ -801,11 +819,11 @@ fn command(v: &Value, shared: &Shared, agent: &Sender<AgentCmd>, feed: &LiveFeed
         "call" => {
             let on = v["on"].as_bool().unwrap_or(false);
             if on {
-                if shared.live.load(SeqCst) {
-                    return Some("A call is already on at the Mac.".into());
+                if shared.on_call() {
+                    return Some(crate::i18n::tr("A call is already on at the Mac.").into());
                 }
                 if shared.running.load(SeqCst) {
-                    return Some("Wait for the task to finish, or stop it, then call.".into());
+                    return Some(crate::i18n::tr("Wait for the task to finish, or stop it, then call.").into());
                 }
                 log::info!("phone: call");
                 *CALL_SINCE.lock() = Some(Instant::now());
@@ -831,15 +849,18 @@ fn command(v: &Value, shared: &Shared, agent: &Sender<AgentCmd>, feed: &LiveFeed
                 use enigo::Mouse;
                 e.main_display().unwrap_or((1440, 900))
             };
-            let (px, py) = ((x * w as f64).round() as i32, (y * h as f64).round() as i32);
+            // The page shows the display that is worked on.
+            let (w, h) = crate::screens::other_size().unwrap_or((w, h));
+            let (ox, oy) = crate::screens::origin();
+            let (px, py) = ((ox + x * w as f64).round() as i32, (oy + y * h as f64).round() as i32);
             if let Err(err) = crate::control::fast::click(&mut e, px, py, enigo::Button::Left, 1) {
-                return Some(format!("Couldn't click: {err:#}"));
+                return Some(crate::i18n::trf("Couldn't click: {}", &[&format!("{:#}", err)]));
             }
             use enigo::Mouse;
             let at = e.location().ok();
             log::info!("phone: tap at ({px}, {py}) of {w}x{h}; pointer now {at:?}");
             if !crate::ax::trusted() {
-                return Some("The Mac ignored the click: turn on Open Skydive in System Settings → Privacy & Security → Accessibility.".into());
+                return Some(crate::i18n::tr("The Mac ignored the click: turn on Varvis in System Settings → Privacy & Security → Accessibility.").into());
             }
         }
         "scroll" => {
@@ -853,7 +874,7 @@ fn command(v: &Value, shared: &Shared, agent: &Sender<AgentCmd>, feed: &LiveFeed
             log::info!("phone: typing");
             let mut e = enigo::Enigo::new(&enigo::Settings::default()).ok()?;
             if let Err(err) = e.text(&text) {
-                return Some(format!("Couldn't type: {err}"));
+                return Some(crate::i18n::trf("Couldn't type: {}", &[&err]));
             }
         }
         "key" => {
@@ -1019,7 +1040,13 @@ mod tests {
         assert!(get("/").starts_with("HTTP/1.1 403"));
         assert!(get("/?k=wrong").starts_with("HTTP/1.1 403"));
         let page = get("/?k=secret123");
-        assert!(page.starts_with("HTTP/1.1 200") && page.contains("<title>Open Skydive</title>"));
+        assert!(page.starts_with("HTTP/1.1 200") && page.contains("<title>Varvis</title>"));
+        assert!(get("/icon.png").starts_with("HTTP/1.1 403"));
+        let mut icon = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(icon, "GET /icon.png?k=secret123 HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut raw = Vec::new();
+        icon.read_to_end(&mut raw).unwrap();
+        assert!(raw.starts_with(b"HTTP/1.1 200") && raw.windows(4).any(|w| w == b"\x89PNG"));
 
         // Through `tailscale serve`: the Mac's own account needs no key.
         *OWNER.lock() = Some("you@example.com".into());

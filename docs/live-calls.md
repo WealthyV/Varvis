@@ -23,7 +23,7 @@ choice are in [benchmarks.md](benchmarks.md).
 enabled = true
 provider = "gemini"         # gemini | openai
 # model = "gemini-4-live"
-api_key_file = "~/.config/open-skydive/gemini.key"
+api_key_file = "~/.config/varvis/gemini.key"
 frames_per_second = 1.0
 
 # Optional: a stronger model to ask when the call is stuck (any vision chat model).
@@ -147,7 +147,7 @@ browser that can't run page scripts all fall back to the steps above.
 - Works in Chrome, Brave, Edge, Vivaldi and Safari, not Firefox or Arc.
 - The browser must allow it: **Chrome → View → Developer → Allow JavaScript
   from Apple Events**; in **Safari**, the same item in the Develop menu.
-- The first time, macOS asks whether Open Skydive may control the browser
+- The first time, macOS asks whether Varvis may control the browser
   (System Settings → Privacy & Security → Automation).
 - The log says what happened, for example `page: "Apply" is "Apply" at
   (512,340) in Google Chrome, read from the page in 41 ms`, or why it fell
@@ -173,7 +173,7 @@ It is off unless a key is set. The easy way is **Settings → Decision model (Je
 
 ```toml
 [decider]
-api_key_file = "~/.config/open-skydive/typesafe.key"   # or api_key_env = "TYPESAFE_API_KEY"
+api_key_file = "~/.config/varvis/typesafe.key"   # or api_key_env = "TYPESAFE_API_KEY"
 # Through OpenRouter instead (element picks only: images reach Jev only through TypeSafe's API):
 # base_url = "https://openrouter.ai/api"
 # model = "~typesafe/jev-latest"

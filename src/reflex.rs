@@ -579,7 +579,7 @@ pub fn run(ctl: &mut Controller, shared: &Shared, spec: &ReflexSpec, region: Opt
         }
         if now.duration_since(last_status) > Duration::from_millis(250) {
             last_status = now;
-            shared.set_status(Status::Acting(format!("Reflex: {} hits", report.hits)));
+            shared.set_status(Status::Acting(crate::i18n::trf("Reflex: {} hits", &[&report.hits])));
         }
 
         // A static screen sends no frames; keep checking for retries/stops.

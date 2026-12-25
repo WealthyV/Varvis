@@ -5,6 +5,7 @@
 //! message (text only, no screen) or, with "Use computer" on, a task for the
 //! agent. It shows the same conversation as the bar.
 
+use crate::i18n::{tr, trf};
 use super::settings::SettingsPage;
 use super::theme::{body, Palette};
 use super::{
@@ -24,7 +25,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-pub const VIEWPORT: &str = "open-skydive-chat";
+pub const VIEWPORT: &str = "varvis-chat";
 const COLUMN: f32 = 760.0;
 const SIDEBAR_W: f32 = 264.0;
 const INPUT_ID: &str = "osk-chat-input";
@@ -64,7 +65,7 @@ pub struct ChatWindow {
 }
 
 /// The chat window's title (also how AppKit finds it).
-pub const TITLE: &str = "Open Skydive";
+pub const TITLE: &str = "Varvis";
 
 pub fn viewport_id() -> ViewportId {
     ViewportId::from_hash_of(VIEWPORT)
@@ -72,7 +73,7 @@ pub fn viewport_id() -> ViewportId {
 
 impl ChatWindow {
     pub fn new(shared: Arc<Shared>, agent: Sender<AgentCmd>, feed: Arc<LiveFeed>, open: bool) -> Self {
-        let settings = (std::env::var("OPEN_SKYDIVE_SNAPSHOT_VIEW").as_deref() == Ok("chat-settings"))
+        let settings = (std::env::var("VARVIS_SNAPSHOT_VIEW").as_deref() == Ok("chat-settings"))
             .then(|| SettingsPage::new(&shared));
         let mut w = Self::build(shared, agent, feed, open);
         w.settings = settings;
@@ -108,7 +109,7 @@ impl ChatWindow {
         let y = (bar_top - size.y).max(top);
         ViewportBuilder::default()
             .with_title(TITLE)
-            .with_app_id("open-skydive")
+            .with_app_id("varvis")
             .with_inner_size(size)
             .with_min_inner_size(vec2(620.0, 440.0))
             .with_position(egui::pos2((screen.x - size.x) / 2.0, y))
@@ -139,6 +140,17 @@ impl ChatWindow {
         let _ = self.agent.send(cmd);
     }
 
+    /// A full-duplex model is set up. It always sees the screen and can act, so
+    /// "chat only" is not a choice then.
+    fn acts(&self) -> bool {
+        self.shared.config.read().realtime.full_duplex()
+    }
+
+    /// What is typed here may be done on the computer.
+    fn computer_on(&self) -> bool {
+        self.use_computer || self.acts()
+    }
+
     fn submit(&mut self, text: Option<String>) {
         let text = text.unwrap_or_else(|| self.input.trim().to_string());
         if text.is_empty() {
@@ -153,7 +165,7 @@ impl ChatWindow {
             return;
         }
         let running = self.shared.running.load(Ordering::SeqCst);
-        if self.use_computer
+        if self.computer_on()
             || running
             || crate::intent::wants_computer(&text)
             || self.shared.task_ended_within(60.0)
@@ -259,7 +271,7 @@ impl ChatWindow {
             let r = round_button(ui, 32.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                 icons::sidebar(p, c, 20.0, pal.muted)
             })
-            .on_hover_text(shortcut_hint(ui.ctx(), "Close sidebar", &SIDEBAR_SHORTCUT));
+            .on_hover_text(shortcut_hint(ui.ctx(), tr("Close sidebar"), &SIDEBAR_SHORTCUT));
             if r.clicked() {
                 self.sidebar = false;
             }
@@ -267,7 +279,7 @@ impl ChatWindow {
                 let r = round_button(ui, 32.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                     icons::compose(p, c, 20.0, pal.muted)
                 })
-                .on_hover_text(shortcut_hint(ui.ctx(), "New chat", &NEW_CHAT_SHORTCUT));
+                .on_hover_text(shortcut_hint(ui.ctx(), tr("New chat"), &NEW_CHAT_SHORTCUT));
                 if r.clicked() {
                     self.new_chat();
                 }
@@ -280,8 +292,8 @@ impl ChatWindow {
             .horizontal(|ui| {
                 ui.add_space(4.0);
                 let (g, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-                icons::orb(ui.painter(), g.center(), 10.0, 0.2, super::theme::SKY, pal.navy);
-                ui.label(RichText::new("Open Skydive").size(14.5).color(pal.text));
+                icons::brand(ui, g.center(), 28.0);
+                ui.label(RichText::new("Varvis").size(14.5).color(pal.text));
             })
             .response
             .interact(Sense::click())
@@ -299,7 +311,7 @@ impl ChatWindow {
             .show(ui, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text(RichText::new("Search chats").color(pal.faint))
+                        .hint_text(RichText::new(tr("Search chats")).color(pal.faint))
                         .frame(Frame::NONE)
                         .desired_width(f32::INFINITY)
                         .margin(Margin::symmetric(2, 6)),
@@ -344,13 +356,13 @@ impl ChatWindow {
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if resp.clicked() && !selected {
                     if busy {
-                        self.shared.notice("Stop the current reply or task before opening another chat.");
+                        self.shared.notice(tr("Stop the current reply or task before opening another chat."));
                     } else {
                         open = Some(s.path.clone());
                     }
                 }
                 resp.context_menu(|ui| {
-                    if ui.button("Delete chat").clicked() {
+                    if ui.button(tr("Delete chat")).clicked() {
                         delete = Some(s.path.clone());
                         ui.close();
                     }
@@ -359,7 +371,7 @@ impl ChatWindow {
             if !any {
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(if q.is_empty() { "Your chats will show up here." } else { "No chats match." })
+                    RichText::new(if q.is_empty() { tr("Your chats will show up here.") } else { tr("No chats match.") })
                         .size(12.5)
                         .color(pal.faint),
                 );
@@ -379,19 +391,19 @@ impl ChatWindow {
 
         // Footer: the model in use.
         ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-            let m = self.shared.config.read().active_model().clone();
+            let line = super::model_line(&self.shared.config.read());
             ui.horizontal(|ui| {
                 ui.add_space(2.0);
                 let r = round_button(ui, 30.0, Color32::TRANSPARENT, pal.hover, |p, c| {
                     icons::gear(p, c, 19.0, pal.muted, pal.raised)
                 })
-                .on_hover_text(shortcut_hint(ui.ctx(), "Settings", &SETTINGS_SHORTCUT));
+                .on_hover_text(shortcut_hint(ui.ctx(), tr("Settings"), &SETTINGS_SHORTCUT));
                 if r.clicked() {
                     self.toggle_settings();
                 }
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("{} · {}", short_model(&m.name), super::host_of(&m.base_url)))
+                        RichText::new(line)
                             .size(11.5)
                             .color(pal.faint),
                     )
@@ -457,10 +469,10 @@ impl ChatWindow {
             self.composer(ui, pal);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new(if self.use_computer {
-                        "Use computer is on: Open Skydive acts on your screen. Move the mouse to take over."
+                    RichText::new(if self.computer_on() {
+                        tr("Use computer is on: Varvis acts on your screen. Move the mouse to take over.")
                     } else {
-                        "Open Skydive can make mistakes. Check important info."
+                        tr("Varvis can make mistakes. Check important info.")
                     })
                     .size(11.5)
                     .color(pal.faint),
@@ -477,13 +489,13 @@ impl ChatWindow {
         ui.spacing_mut().item_spacing.x = 4.0;
         if !self.sidebar {
             if round_button(ui, 32.0, Color32::TRANSPARENT, pal.hover, |p, c| icons::sidebar(p, c, 20.0, pal.muted))
-                .on_hover_text(shortcut_hint(ui.ctx(), "Open sidebar", &SIDEBAR_SHORTCUT))
+                .on_hover_text(shortcut_hint(ui.ctx(), tr("Open sidebar"), &SIDEBAR_SHORTCUT))
                 .clicked()
             {
                 self.sidebar = true;
             }
             if round_button(ui, 32.0, Color32::TRANSPARENT, pal.hover, |p, c| icons::compose(p, c, 20.0, pal.muted))
-                .on_hover_text(shortcut_hint(ui.ctx(), "New chat", &NEW_CHAT_SHORTCUT))
+                .on_hover_text(shortcut_hint(ui.ctx(), tr("New chat"), &NEW_CHAT_SHORTCUT))
                 .clicked()
             {
                 self.new_chat();
@@ -499,18 +511,18 @@ impl ChatWindow {
             })
             .on_hover_text(shortcut_hint(
                 ui.ctx(),
-                if on { "Close settings" } else { "Settings" },
+                if on { tr("Close settings") } else { tr("Settings") },
                 &SETTINGS_SHORTCUT,
             ));
             open_settings = r.clicked();
             ui.add_space(6.0);
             let status = self.shared.status();
             let label = match &status {
-                Status::Thinking => Some("Thinking".to_string()),
+                Status::Thinking => Some(tr("Thinking").to_string()),
                 Status::Acting(s) => Some(s.clone()),
-                Status::Review(_) => Some("Waiting for your review".into()),
-                Status::Paused => Some("Paused".into()),
-                Status::Listening => Some("Listening".into()),
+                Status::Review(_) => Some(tr("Waiting for your review").into()),
+                Status::Paused => Some(tr("Paused").into()),
+                Status::Listening => Some(tr("Listening").into()),
                 Status::Idle => None,
             };
             if let Some(mut l) = label {
@@ -532,12 +544,13 @@ impl ChatWindow {
     }
 
     fn model_picker(&mut self, ui: &mut Ui, pal: &Palette) {
-        // In a live call the realtime model is the one listening and acting.
-        if self.shared.live.load(Ordering::SeqCst) {
+        // In a live call the realtime model is the one listening and acting; a
+        // full-duplex one always is.
+        if self.acts() || self.shared.live.load(Ordering::SeqCst) {
             let rt = self.shared.config.read().realtime.clone();
             let name = rt.model.clone().unwrap_or_else(|| crate::realtime::default_model(rt.provider).to_string());
-            ui.label(RichText::new(format!("{} · live", short_model(&name))).size(15.0).color(pal.text))
-                .on_hover_text("Live call: voice and screen stream to this model");
+            let name = if self.shared.on_call() { trf("{} · live", &[&(short_model(&name))]) } else { short_model(&name).to_string() };
+            ui.label(RichText::new(name).size(15.0).color(pal.text)).on_hover_text(tr("Your words and the screen go to this model"));
             return;
         }
         let current = self.shared.config.read().active_model().name.clone();
@@ -549,7 +562,7 @@ impl ChatWindow {
             .show_ui(ui, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.model_filter)
-                        .hint_text("Filter models")
+                        .hint_text(tr("Filter models"))
                         .desired_width(f32::INFINITY),
                 );
                 ui.separator();
@@ -563,18 +576,18 @@ impl ChatWindow {
                         }
                     }
                     Models::Loaded(_) => {
-                        ui.label(RichText::new("The server listed no models.").color(pal.muted));
+                        ui.label(RichText::new(tr("The server listed no models.")).color(pal.muted));
                     }
                     Models::Failed(e) => {
-                        ui.label(RichText::new(format!("Couldn't load models: {e}")).size(12.0).color(pal.danger));
+                        ui.label(RichText::new(trf("Couldn't load models: {}", &[&e])).size(12.0).color(pal.danger));
                     }
                     _ => {
-                        ui.label(RichText::new("Loading models…").color(pal.muted));
+                        ui.label(RichText::new(tr("Loading models…")).color(pal.muted));
                     }
                 }
             })
             .response
-            .on_hover_text("Model");
+            .on_hover_text(tr("Model"));
         if let Some(m) = chosen {
             let mut cfg = self.shared.config.write();
             match (cfg.behavior.speed, cfg.fastest_model.as_mut()) {
@@ -603,7 +616,7 @@ impl ChatWindow {
             let it = &slice[0];
             if is_steps(it.kind) {
                 ui.horizontal_top(|ui| {
-                    avatar(ui, pal);
+                    avatar(ui);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
                         steps(ui, pal, slice, is_last && running, !is_last && slice.len() >= FOLD_STEPS, t);
@@ -626,7 +639,7 @@ impl ChatWindow {
                 }
                 FeedKind::Assistant => {
                     ui.horizontal_top(|ui| {
-                        avatar(ui, pal);
+                        avatar(ui);
                         ui.vertical(|ui| {
                             markdown::show(ui, pal, it.text.trim(), 15.0);
                             let streaming = is_last && chatting;
@@ -653,7 +666,7 @@ impl ChatWindow {
             && matches!(self.shared.status(), Status::Thinking);
         if waiting {
             ui.horizontal(|ui| {
-                avatar(ui, pal);
+                avatar(ui);
                 let (r, _) = ui.allocate_exact_size(vec2(40.0, 24.0), Sense::hover());
                 for k in 0..3 {
                     let ph = (t * 5.0 - k as f32 * 0.7).sin() * 0.5 + 0.5;
@@ -678,11 +691,10 @@ impl ChatWindow {
         centered(&mut e, COLUMN, |ui| {
             ui.vertical_centered(|ui| {
                 let (g, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-                let t = self.started.elapsed().as_secs_f32();
-                icons::orb(ui.painter(), g.center(), 22.0, 0.35 + 0.15 * (t * 1.6).sin(), super::theme::SKY, pal.navy);
+                icons::brand(ui, g.center(), 64.0);
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("What can I help with?")
+                    RichText::new(tr("What can I help with?"))
                         .size(26.0)
                         .color(pal.text)
                         .variation("wght", 560.0),
@@ -701,16 +713,16 @@ impl ChatWindow {
                 for (s, computer) in SUGGESTIONS {
                     let r = ui
                         .add(
-                            egui::Button::new(RichText::new(*s).size(13.0).color(pal.muted))
+                            egui::Button::new(RichText::new(tr(s)).size(13.0).color(pal.muted))
                                 .fill(pal.surface)
                                 .stroke(Stroke::new(1.0, pal.surface_stroke))
                                 .corner_radius(CornerRadius::same(16)),
                         )
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(if *computer { "Uses the computer" } else { "Chat" });
+                        .on_hover_text(if *computer { tr("Uses the computer") } else { tr("Chat") });
                     if r.clicked() {
                         self.use_computer = *computer;
-                        self.submit(Some(s.to_string()));
+                        self.submit(Some(tr(s).to_string()));
                     }
                 }
             });
@@ -737,7 +749,7 @@ impl ChatWindow {
                                 if pill(ui, pal, r.go(), true).clicked() {
                                     self.send(AgentCmd::ApproveReview);
                                 }
-                                if pill(ui, pal, "Cancel", false).clicked() {
+                                if pill(ui, pal, tr("Cancel"), false).clicked() {
                                     self.send(AgentCmd::CancelReview);
                                 }
                             });
@@ -755,12 +767,12 @@ impl ChatWindow {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             super::pause_badge(ui, pal);
-                            ui.label(RichText::new(format!("Paused · {why}")).size(13.0).color(pal.text));
+                            ui.label(RichText::new(trf("Paused · {}", &[&why])).size(13.0).color(pal.text));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if pill(ui, pal, "Resume", true).clicked() {
+                                if pill(ui, pal, tr("Resume"), true).clicked() {
                                     self.send(AgentCmd::Resume);
                                 }
-                                if pill(ui, pal, "Stop", false).clicked() {
+                                if pill(ui, pal, tr("Stop"), false).clicked() {
                                     self.stop();
                                 }
                             });
@@ -785,11 +797,11 @@ impl ChatWindow {
                 ui.set_width(ui.available_width());
                 let id = Id::unique(INPUT_ID);
                 let hint = if listening {
-                    "Listening…"
-                } else if self.use_computer {
-                    "Tell Open Skydive what to do on your computer"
+                    tr("Listening…")
+                } else if self.computer_on() {
+                    tr("Tell Varvis what to do on your computer")
                 } else {
-                    "Message Open Skydive"
+                    tr("Message Varvis")
                 };
                 let had_focus = ui.memory(|m| m.has_focus(id));
                 let submit_now = had_focus
@@ -823,7 +835,7 @@ impl ChatWindow {
                     self.submit(None);
                     r.request_focus();
                 }
-                if self.use_computer && r.has_focus() && !self.input.is_empty() {
+                if self.computer_on() && r.has_focus() && !self.input.is_empty() {
                     self.feed.warm(Duration::from_secs(20));
                 }
 
@@ -831,31 +843,33 @@ impl ChatWindow {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     // "Use computer" toggle.
-                    let on = self.use_computer;
-                    let galley = ui.painter().layout_no_wrap("Use computer".into(), body(13.0), pal.text);
-                    let size = vec2(galley.size().x + 44.0, 32.0);
-                    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-                    let (fill, stroke, fg) = if on {
-                        (pal.accent_soft, Stroke::new(1.0, pal.accent.gamma_multiply(0.5)), pal.accent_text)
-                    } else if resp.hovered() {
-                        (pal.hover, Stroke::new(1.0, pal.surface_stroke), pal.muted)
-                    } else {
-                        (Color32::TRANSPARENT, Stroke::new(1.0, pal.surface_stroke), pal.muted)
-                    };
-                    let p = ui.painter();
-                    p.rect(rect, 16.0, fill, stroke, egui::StrokeKind::Inside);
-                    icons::computer(p, rect.left_center() + vec2(18.0, 0.0), 18.0, fg);
-                    p.text(rect.left_center() + vec2(32.0, 0.0), egui::Align2::LEFT_CENTER, "Use computer", body(13.0), fg);
-                    let resp = resp
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(if on {
-                            "On: Open Skydive sees your screen and uses the mouse and keyboard"
+                    if !self.acts() {
+                        let on = self.use_computer;
+                        let galley = ui.painter().layout_no_wrap(tr("Use computer").into(), body(13.0), pal.text);
+                        let size = vec2(galley.size().x + 44.0, 32.0);
+                        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                        let (fill, stroke, fg) = if on {
+                            (pal.accent_soft, Stroke::new(1.0, pal.accent.gamma_multiply(0.5)), pal.accent_text)
+                        } else if resp.hovered() {
+                            (pal.hover, Stroke::new(1.0, pal.surface_stroke), pal.muted)
                         } else {
-                            "Off: chat only, nothing on your screen is seen or touched"
-                        });
-                    if resp.clicked() {
-                        self.use_computer = !self.use_computer;
-                        self.focus = true;
+                            (Color32::TRANSPARENT, Stroke::new(1.0, pal.surface_stroke), pal.muted)
+                        };
+                        let p = ui.painter();
+                        p.rect(rect, 16.0, fill, stroke, egui::StrokeKind::Inside);
+                        icons::computer(p, rect.left_center() + vec2(18.0, 0.0), 18.0, fg);
+                        p.text(rect.left_center() + vec2(32.0, 0.0), egui::Align2::LEFT_CENTER, tr("Use computer"), body(13.0), fg);
+                        let resp = resp
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(if on {
+                                tr("On: Varvis sees your screen and uses the mouse and keyboard")
+                            } else {
+                                tr("Off: chat only, nothing on your screen is seen or touched")
+                            });
+                        if resp.clicked() {
+                            self.use_computer = !self.use_computer;
+                            self.focus = true;
+                        }
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -864,23 +878,23 @@ impl ChatWindow {
                             let r = round_button(ui, 34.0, pal.primary, pal.primary, |p, c| {
                                 icons::stop_square(p, c, 34.0, pal.on_primary)
                             })
-                            .on_hover_text("Stop");
+                            .on_hover_text(tr("Stop"));
                             if r.clicked() {
                                 self.stop();
                             }
                         } else {
                             let fill = if has_text { pal.primary } else { pal.disabled };
                             let r = round_button(ui, 34.0, fill, fill, |p, c| icons::arrow_up(p, c, 19.0, pal.on_primary))
-                                .on_hover_text("Send  ⏎");
+                                .on_hover_text(tr("Send  ⏎"));
                             if r.clicked() && has_text {
                                 self.submit(None);
                             }
                         }
                         let (fill, glyph) = if listening { (pal.accent, Color32::WHITE) } else { (Color32::TRANSPARENT, pal.muted) };
                         let r = round_button(ui, 34.0, fill, pal.hover, |p, c| icons::mic(p, c, 19.0, glyph))
-                            .on_hover_text(if listening { "Stop listening" } else { "Talk" });
+                            .on_hover_text(if listening { tr("Stop listening") } else { tr("Talk") });
                         if r.clicked() {
-                            self.shared.voice_to_chat.store(!self.use_computer, Ordering::SeqCst);
+                            self.shared.voice_to_chat.store(!self.computer_on(), Ordering::SeqCst);
                             self.shared.ui.lock().mic_toggle = true;
                             self.shared.repaint();
                         }
@@ -890,12 +904,10 @@ impl ChatWindow {
     }
 }
 
-/// The assistant's little orb next to its messages.
-fn avatar(ui: &mut Ui, pal: &Palette) {
+/// The V next to its messages.
+fn avatar(ui: &mut Ui) {
     let (g, _) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::hover());
-    ui.painter().circle_filled(g.center(), 13.0, pal.raised);
-    ui.painter().circle_stroke(g.center(), 13.0, Stroke::new(1.0, pal.surface_stroke));
-    icons::orb(ui.painter(), g.center(), 7.5, 0.0, super::theme::SKY, pal.navy);
+    icons::brand(ui, g.center(), 28.0);
     ui.add_space(6.0);
 }
 
@@ -914,18 +926,18 @@ fn centered(ui: &mut Ui, max: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 /// "moonshotai/Kimi-K3" → "Kimi-K3".
-fn short_model(name: &str) -> &str {
+pub(super) fn short_model(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
 }
 
 fn age_group(now: SystemTime, t: SystemTime) -> &'static str {
     let days = now.duration_since(t).map(|d| d.as_secs() / 86_400).unwrap_or(0);
     match days {
-        0 => "Today",
-        1 => "Yesterday",
-        2..=6 => "Previous 7 days",
-        7..=29 => "Previous 30 days",
-        _ => "Older",
+        0 => tr("Today"),
+        1 => tr("Yesterday"),
+        2..=6 => tr("Previous 7 days"),
+        7..=29 => tr("Previous 30 days"),
+        _ => tr("Older"),
     }
 }
 

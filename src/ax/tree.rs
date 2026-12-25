@@ -32,6 +32,10 @@ pub trait Tree {
     fn value(&self, n: &Self::Node) -> Option<String>;
     /// Whether the node is a password field.
     fn secure(&self, n: &Self::Node) -> bool;
+    /// The display that is worked on, if what is outside it can be left out.
+    fn screen(&self) -> Option<(f64, f64, f64, f64)> {
+        None
+    }
 }
 
 pub fn element<T: Tree>(t: &T, n: &T::Node) -> Option<Element> {
@@ -111,6 +115,15 @@ pub fn controls_near<T: Tree>(t: &T, p: (f64, f64), radius: f64) -> Vec<Element>
     t.window_at(p).map(|w| search(t, w, p, radius, &[], 300)).unwrap_or_default()
 }
 
+/// The window whose names count: the front one. On another display than the
+/// main one it is the window there; what is in front may be the user's own.
+fn work_window<T: Tree>(t: &T, p: (f64, f64)) -> Option<T::Node> {
+    match crate::screens::other_id() {
+        Some(_) => t.window_at(p).or_else(|| t.front_window()),
+        None => t.front_window(),
+    }
+}
+
 pub fn labelled_near<T: Tree>(t: &T, p: (f64, f64), radius: f64, target: &str) -> Vec<Element> {
     let tw = target_words(target);
     if tw.is_empty() {
@@ -120,9 +133,9 @@ pub fn labelled_near<T: Tree>(t: &T, p: (f64, f64), radius: f64, target: &str) -
     // Nothing by that name around the aim: look through the whole front
     // window (where the model's point may not even be).
     if out.is_empty()
-        && let Some(front) = t.front_window()
+        && let Some(w) = work_window(t, p)
     {
-        out = search(t, front, p, f64::INFINITY, &tw, 700);
+        out = search(t, w, p, f64::INFINITY, &tw, 700);
     }
     out
 }
@@ -216,6 +229,7 @@ fn search<T: Tree>(t: &T, win: T::Node, p: (f64, f64), radius: f64, tw: &[String
     let mut out = Vec::new();
     let mut stack = vec![win];
     let mut seen = 0;
+    let screen = t.screen();
     while let Some(e) = stack.pop() {
         seen += 1;
         if seen > 8000 || Instant::now() > deadline {
@@ -231,6 +245,11 @@ fn search<T: Tree>(t: &T, win: T::Node, p: (f64, f64), radius: f64, tw: &[String
             let dx = (x - p.0).max(p.0 - (x + w)).max(0.0);
             let dy = (y - p.1).max(p.1 - (y + h)).max(0.0);
             if dx.hypot(dy) > radius {
+                continue;
+            }
+            // Most of a long page is above or below what is on screen.
+            // Nobody can click there, and going through it takes seconds.
+            if screen.is_some_and(|(sx, sy, sw, sh)| x + w <= sx || y + h <= sy || x >= sx + sw || y >= sy + sh) {
                 continue;
             }
         }

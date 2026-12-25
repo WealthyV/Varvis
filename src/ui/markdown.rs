@@ -325,7 +325,7 @@ pub fn copy_button(ui: &mut Ui, pal: &Palette, text: &str, salt: impl std::hash:
     let copied = ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|t| now - t < 1.5);
     let r = ui
         .add(
-            egui::Button::new(RichText::new(if copied { "Copied" } else { "Copy" }).size(12.0).color(pal.muted))
+            egui::Button::new(RichText::new(if copied { crate::i18n::tr("Copied") } else { crate::i18n::tr("Copy") }).size(12.0).color(pal.muted))
                 .frame(false),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);

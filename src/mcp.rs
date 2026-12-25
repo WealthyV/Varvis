@@ -415,7 +415,7 @@ fn connect(cfg: &McpServerConfig) -> Result<(Client, Vec<McpTool>)> {
         json!({
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
-            "clientInfo": {"name": "open-skydive", "version": env!("CARGO_PKG_VERSION")}
+            "clientInfo": {"name": "varvis", "version": env!("CARGO_PKG_VERSION")}
         }),
         CONNECT_TIMEOUT,
     )?;

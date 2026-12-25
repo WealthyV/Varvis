@@ -228,6 +228,18 @@ pub fn screen_key(at: Option<(f64, f64)>) -> Option<String> {
     Some(format!("{name} | {title}"))
 }
 
+/// The process whose window is at a point.
+pub fn pid_at(x: f64, y: f64) -> Option<i32> {
+    let e = raw_at(x, y)?;
+    let mut pid = 0;
+    (unsafe { AXUIElementGetPid(e.0, &mut pid) } == 0 && pid > 0).then_some(pid)
+}
+
+/// Where the front app's window is.
+pub fn front_frame() -> Option<(f64, f64, f64, f64)> {
+    frame(front_window()?.0)
+}
+
 fn front_window() -> Option<Owned> {
     let sys = Owned(unsafe { AXUIElementCreateSystemWide() });
     let app = attr(sys.0, "AXFocusedApplication")?;
@@ -242,6 +254,10 @@ pub struct Mac;
 
 impl Tree for Mac {
     type Node = Owned;
+
+    fn screen(&self) -> Option<(f64, f64, f64, f64)> {
+        crate::screens::bounds()
+    }
 
     fn hit(&self, x: f64, y: f64) -> Option<Owned> {
         hit(x, y)

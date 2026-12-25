@@ -35,8 +35,61 @@ pub fn pick_app(names: &[String], wanted: &str) -> Option<String> {
         .or_else(|| only(names.iter().filter(|n| n.to_lowercase().starts_with(&format!("{w} "))).collect()))
 }
 
+/// The bundle name for the name an app has in the system language
+/// ("\u{8a08}\u{7b97}\u{6a5f}" → "Calculator"), which is what people say and read on
+/// screen but what `open` doesn't take. Any other name comes back as it was.
+pub fn bundle_name(name: &str) -> String {
+    let wanted = name.trim().trim_end_matches(".app").to_lowercase();
+    bundles()
+        .into_iter()
+        .filter_map(|p| Some((shown_name(&p)?, p.file_stem()?.to_str()?.to_string())))
+        .find(|(shown, bundle)| shown.to_lowercase() == wanted || both_names(shown, bundle).to_lowercase() == wanted)
+        .map(|(_, bundle)| bundle)
+        .unwrap_or_else(|| name.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn shown_name(bundle: &std::path::Path) -> Option<String> {
+    use objc2_foundation::{NSFileManager, NSString};
+    let n = NSFileManager::defaultManager().displayNameAtPath(&NSString::from_str(bundle.to_str()?)).to_string();
+    Some(n.trim_end_matches(".app").to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn shown_name(_: &std::path::Path) -> Option<String> {
+    None
+}
+
+/// An app as people call it here, with its other name if it has one
+/// ("\u{8a08}\u{7b97}\u{6a5f} (Calculator)").
+fn both_names(shown: &str, bundle: &str) -> String {
+    if shown == bundle { bundle.to_string() } else { format!("{shown} ({bundle})") }
+}
+
+/// Every installed app by both its names.
+pub fn names() -> Vec<String> {
+    let mut out: Vec<String> = bundles()
+        .iter()
+        .filter_map(|p| {
+            let bundle = p.file_stem()?.to_str()?.to_string();
+            Some(both_names(&shown_name(p).unwrap_or_else(|| bundle.clone()), &bundle))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Names of the apps in the usual Applications folders.
 pub fn installed() -> Vec<String> {
+    let mut out: Vec<String> =
+        bundles().iter().filter_map(|p| Some(p.file_stem()?.to_str()?.to_string())).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn bundles() -> Vec<std::path::PathBuf> {
     let mut dirs = vec![
         std::path::PathBuf::from("/Applications"),
         std::path::PathBuf::from("/Applications/Utilities"),
@@ -50,13 +103,11 @@ pub fn installed() -> Vec<String> {
     for d in dirs {
         let Ok(rd) = std::fs::read_dir(d) else { continue };
         for e in rd.flatten() {
-            if let Some(n) = e.file_name().to_str().and_then(|n| n.strip_suffix(".app")) {
-                out.push(n.to_string());
+            if e.path().extension().is_some_and(|x| x == "app") {
+                out.push(e.path());
             }
         }
     }
-    out.sort();
-    out.dedup();
     out
 }
 
@@ -68,12 +119,29 @@ pub fn same_app(front: &str, wanted: &str) -> bool {
     !f.is_empty() && !w.is_empty() && (f == w || f.starts_with(&format!("{w} ")) || w.starts_with(&format!("{f} ")))
 }
 
+/// An app's name as its bundle is called ("Messages"), the same on every Mac
+/// and the same as `installed` gives. `localizedName` follows the system
+/// language ("\u{8a0a}\u{606f}"), and nothing here would know the app by it.
+#[cfg(target_os = "macos")]
+fn app_name(app: &objc2_app_kit::NSRunningApplication) -> Option<String> {
+    let bundle = app.bundleURL().and_then(|u| u.lastPathComponent()).map(|n| n.to_string());
+    bundle
+        .and_then(|n| n.strip_suffix(".app").map(str::to_string))
+        .or_else(|| app.localizedName().map(|n| n.to_string()))
+}
+
+#[cfg(target_os = "macos")]
+pub fn by_pid(pid: i32) -> Option<String> {
+    let all = objc2_app_kit::NSWorkspace::sharedWorkspace().runningApplications();
+    (0..all.count()).map(|i| all.objectAtIndex(i)).find(|a| a.processIdentifier() == pid).and_then(|a| app_name(&a))
+}
+
 /// The name of the app in front, if it can be told.
 #[cfg(target_os = "macos")]
 pub fn front() -> Option<String> {
     use objc2_app_kit::NSWorkspace;
     let ws = NSWorkspace::sharedWorkspace();
-    ws.frontmostApplication()?.localizedName().map(|n| n.to_string())
+    app_name(&*ws.frontmostApplication()?)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -210,7 +278,7 @@ fn find_focused(v: &serde_json::Value) -> Option<&serde_json::Value> {
 /// Not apps anyone types into.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const NOT_TARGETS: &[&str] = &[
-    "Open Skydive", "loginwindow", "Dock", "Window Server", "Control Center", "Notification Center", "Spotlight",
+    "Varvis", "loginwindow", "Dock", "Window Server", "Control Center", "Notification Center", "Spotlight",
     "SystemUIServer",
 ];
 
@@ -228,14 +296,14 @@ pub fn parse_visible(list: &str) -> Vec<String> {
         .collect()
 }
 
-/// The first app in `order` (front first) that isn't Open Skydive or part
+/// The first app in `order` (front first) that isn't Varvis or part
 /// of the system: the one the user was in before they typed to us.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn behind_us_in(order: &[String]) -> Option<String> {
     order.iter().find(|n| !NOT_TARGETS.iter().any(|t| same_app(n, t))).cloned()
 }
 
-/// The app the user was in before Open Skydive came to the front.
+/// The app the user was in before Varvis came to the front.
 /// LaunchServices keeps this order itself, so it is always current.
 #[cfg(target_os = "macos")]
 pub fn behind_us() -> Option<String> {
@@ -262,7 +330,7 @@ pub fn activate(name: &str) -> bool {
         if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
             continue;
         }
-        let Some(n) = app.localizedName().map(|n| n.to_string()) else { continue };
+        let Some(n) = app_name(&app) else { continue };
         if n.eq_ignore_ascii_case(name) {
             best = Some(app);
             break;
@@ -301,9 +369,9 @@ pub fn quit(name: &str) -> String {
     let mut targets = Vec::new();
     for i in 0..apps.count() {
         let app = apps.objectAtIndex(i);
-        let Some(n) = app.localizedName().map(|n| n.to_string()) else { continue };
+        let Some(n) = app_name(&app) else { continue };
         // Never quit ourselves.
-        if n.eq_ignore_ascii_case("Open Skydive") {
+        if n.eq_ignore_ascii_case("Varvis") {
             continue;
         }
         if same_app(&n, name) {
@@ -335,11 +403,11 @@ pub fn quit(name: &str) -> String {
 mod tests {
     #[test]
     fn keys_go_to_the_app_behind_us() {
-        let list = r#"ASN:0x0-0x392392-"Open_Skydive": ASN:0x0-0x5a05a-"Google_Chrome": ASN:0x0-0x63063-"Code": "#;
+        let list = r#"ASN:0x0-0x392392-"Varvis": ASN:0x0-0x5a05a-"Google_Chrome": ASN:0x0-0x63063-"Code": "#;
         let order = parse_visible(list);
-        assert_eq!(order, ["Open Skydive", "Google Chrome", "Code"]);
+        assert_eq!(order, ["Varvis", "Google Chrome", "Code"]);
         assert_eq!(behind_us_in(&order).as_deref(), Some("Google Chrome"));
-        let only_system: Vec<String> = ["Open Skydive", "Dock", "loginwindow"].map(String::from).to_vec();
+        let only_system: Vec<String> = ["Varvis", "Dock", "loginwindow"].map(String::from).to_vec();
         assert_eq!(behind_us_in(&only_system), None);
         assert!(parse_visible("").is_empty());
     }
@@ -430,5 +498,23 @@ mod tests {
         assert!(!same_app("Safari", "Brave Browser"));
         assert!(!same_app("Brave Browser", "Bra"));
         assert!(!same_app("", "Safari"));
+    }
+
+    /// Whatever language the system shows app names in.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_is_found_by_the_name_on_screen() {
+        let mut tried = 0;
+        for app in ["Calculator", "Messages", "Notes", "System Settings"] {
+            let path = std::path::PathBuf::from(format!("/System/Applications/{app}.app"));
+            if let Some(shown) = path.exists().then(|| shown_name(&path)).flatten() {
+                assert_eq!(bundle_name(&shown), app, "shown as {shown}");
+                // As the model reads it in the list of apps.
+                assert_eq!(bundle_name(&format!("{shown} ({app})")), if shown == app { format!("{app} ({app})") } else { app.into() });
+                tried += 1;
+            }
+        }
+        assert!(tried > 0);
+        assert_eq!(bundle_name("No Such App"), "No Such App");
     }
 }

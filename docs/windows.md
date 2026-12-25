@@ -1,6 +1,6 @@
 # Windows (early)
 
-Open Skydive builds and runs on Windows 10 and 11. Everything it does through cross-platform Rust crates works there, but the Windows-specific parts are not written yet, so it sees the screen only as an image. The plan and progress are tracked in [#121](https://github.com/Rikinshah787/open-skydive/issues/121).
+Varvis builds and runs on Windows 10 and 11. Everything it does through cross-platform Rust crates works there, but the Windows-specific parts are not written yet, so it sees the screen only as an image. The plan and progress are tracked in [#121](https://github.com/Rikinshah787/open-skydive/issues/121).
 
 **How well this is tested:** CI builds, lints and runs the tests on Windows for every change. The tests have also passed on a Windows 10 PC. Nobody has run a full task on a Windows desktop yet, so please [report what you find in #121](https://github.com/Rikinshah787/open-skydive/issues/121).
 
@@ -30,7 +30,7 @@ Open Skydive builds and runs on Windows 10 and 11. Everything it does through cr
 | **Reading web pages** | The page tool uses AppleScript on macOS and fails on Windows. | Step 7 |
 | **Speech to text on the PC** | Needs a speech server and key for now. | Step 8 |
 | **Installer** | Build from source. | Step 9 |
-| **MCP server for other agents** | `open-skydive --mcp` talks to the app over a Unix socket, so on Windows it stops with "--mcp needs Unix sockets" and Claude Code or Cursor can't drive the app yet. | Step 10 |
+| **MCP server for other agents** | `varvis --mcp` talks to the app over a Unix socket, so on Windows it stops with "--mcp needs Unix sockets" and Claude Code or Cursor can't drive the app yet. | Step 10 |
 
 The virtual display for a closed lid and the computer's sound on the phone are macOS-only.
 
@@ -41,15 +41,15 @@ The virtual display for a closed lid and the computer's sound on the phone are m
 Install Rust with [rustup](https://rustup.rs) (it also offers to install the Microsoft C++ build tools it needs), then:
 
 ```powershell
-git clone https://github.com/Rikinshah787/open-skydive
-cd open-skydive
+git clone https://github.com/WealthyV/Varvis
+cd varvis
 cargo run --release -- --demo   # no model and no key needed
 cargo run --release             # the real thing
 ```
 
 ### 2. Config
 
-The config file is `%APPDATA%\open-skydive\config.toml`. On-device speech is macOS-only, so on Windows speech to text already defaults to a speech server (`[voice] engine = "api"`): give it a URL and key in **Settings → Voice**, or in the `[voice]` section. Spoken replies use the Windows voice unless you choose a server.
+The config file is `%APPDATA%\varvis\config.toml`. On-device speech is macOS-only, so on Windows speech to text already defaults to a speech server (`[voice] engine = "api"`): give it a URL and key in **Settings → Voice**, or in the `[voice]` section. Spoken replies use the Windows voice unless you choose a server.
 
 Put keys in an environment variable, or in a file that `api_key_file` points to, as on macOS.
 

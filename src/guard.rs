@@ -3,8 +3,8 @@
 //! * `Block`: never executed (destructive shell commands and the like); the
 //!   model is told why.
 //! * `Confirm`: it sends, posts, pays or deletes something for good. Open
-//!   Skydive waits for your OK (or, with `confirm_sends` off, counts down).
-//! * `Review`: Open Skydive pauses for a few seconds with a visible countdown so
+//!   Varvis waits for your OK (or, with `confirm_sends` off, counts down).
+//! * `Review`: Varvis pauses for a few seconds with a visible countdown so
 //!   you can cancel (admin commands, typing into password fields).
 //! * `Allow`: runs immediately.
 
@@ -83,6 +83,32 @@ const RISKY_CLICK_PHRASES: &[&str] = &[
     "share now", "confirm purchase", "confirm payment",
 ];
 
+/// The same in Chinese and Japanese. They are written without spaces between
+/// words, so these are looked for anywhere in the label (see `cjk_word`).
+const RISKY_CLICK_CJK: &[&str] = &[
+    "傳送", "送出", "寄出", "發送", "發佈", "發布", "發文", "發表", "張貼", "提交", "刪除", "清空", "清除", "抹除", "永久",
+    "購買", "付款", "支付", "結帳", "下單", "轉帳", "匯款", "取消訂閱", "取消訂單", "解除安裝", "移除帳號",
+    "发送", "发布", "发表", "删除", "购买", "结账", "下单", "转账", "汇款", "取消订阅", "取消订单", "卸载",
+    "送信", "投稿", "削除", "購入", "支払", "注文を確定", "振込",
+];
+const SUBMIT_AFTER_TYPING_CJK: &[&str] = &["回覆", "回复", "留言", "評論", "评论", "分享", "回答", "返信", "共有"];
+const LOOKUP_FIELD_CJK: &[&str] = &["搜尋", "搜索", "查詢", "查询", "尋找", "查找", "篩選", "筛选", "網址", "网址", "地址", "位置", "検索"];
+const COMPOSER_CJK: &[&str] = &[
+    "訊息", "消息", "信息", "留言", "回覆", "回复", "評論", "评论", "貼文", "聊天", "想些什麼", "想什麼", "新鮮事", "说点什么", "メッセージ", "返信",
+];
+const SENSITIVE_FIELD_CJK: &[&str] = &[
+    "密碼", "密码", "驗證碼", "验证码", "安全碼", "安全码", "卡號", "卡号", "信用卡", "銀行帳", "银行账", "身分證", "身份证",
+    "有效期限", "有效期", "私鑰", "私钥", "助記詞", "助记词", "暗証番号", "パスワード", "認証コード",
+];
+
+/// Whether `label` has one of `list`, not as part of something already over
+/// or listed ("已傳送", "最近刪除" are folders, not buttons that act).
+fn cjk_word(label: &str, list: &[&str]) -> bool {
+    list.iter().any(|w| {
+        label.match_indices(w).any(|(i, _)| !["已", "最近", "未", "最近の"].iter().any(|p| label[..i].ends_with(p)))
+    })
+}
+
 /// Buttons that only open something on their own ("Reply" opens a reply
 /// box, "Share" a share sheet) but post what was typed once there is
 /// text: after the agent has typed, they need an OK like "Post".
@@ -122,13 +148,14 @@ const SENSITIVE_FIELD_PHRASES: &[&str] = &[
 /// one named like card numbers, codes or account details. None otherwise.
 pub fn sensitive_field(label: &str, secure: bool) -> Option<String> {
     if secure {
-        return Some("Type into a password field".into());
+        return Some(crate::i18n::tr("Type into a password field").into());
     }
     let lower = label.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let hit = words.iter().any(|w| SENSITIVE_FIELD_WORDS.contains(w))
-        || SENSITIVE_FIELD_PHRASES.iter().any(|p| lower.contains(p));
-    hit.then(|| format!("Type into \u{201c}{}\u{201d}", label.trim()))
+        || SENSITIVE_FIELD_PHRASES.iter().any(|p| lower.contains(p))
+        || cjk_word(label, SENSITIVE_FIELD_CJK);
+    hit.then(|| crate::i18n::trf("Type into \u{201c}{}\u{201d}", &[&(label.trim())]))
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -142,7 +169,7 @@ fn words(s: &str) -> Vec<String> {
 /// Whether clicking something named `target` posts what the agent just
 /// typed ("Reply", "Comment", "Share").
 pub fn submits_typed(target: &str) -> bool {
-    words(target).iter().any(|w| SUBMIT_AFTER_TYPING.contains(&w.as_str()))
+    words(target).iter().any(|w| SUBMIT_AFTER_TYPING.contains(&w.as_str())) || cjk_word(target, SUBMIT_AFTER_TYPING_CJK)
 }
 
 fn text_entry(role: &str) -> bool {
@@ -157,12 +184,13 @@ pub fn return_sends(role: &str, label: &str, app: Option<&str>) -> bool {
         return false;
     }
     let w = words(label);
-    if w.iter().any(|x| LOOKUP_FIELD_WORDS.contains(&x.as_str())) {
+    if w.iter().any(|x| LOOKUP_FIELD_WORDS.contains(&x.as_str())) || cjk_word(label, LOOKUP_FIELD_CJK) {
         return false;
     }
     let lower = label.to_lowercase();
     w.iter().any(|x| COMPOSER_WORDS.contains(&x.as_str()))
         || COMPOSER_PHRASES.iter().any(|p| lower.contains(p))
+        || cjk_word(label, COMPOSER_CJK)
         || app.is_some_and(|a| CHAT_APPS.contains(&a.to_lowercase().trim()))
 }
 
@@ -178,17 +206,17 @@ pub fn send_key(combo: &str, role: &str, label: &str, app: Option<&str>) -> Opti
     let n = normalise_combo(combo);
     let (mods, key) = n.rsplit_once('+').map(|(m, k)| (m.to_string(), k.to_string())).unwrap_or((String::new(), n.clone()));
     let enter = matches!(key.as_str(), "enter" | "return" | "kp_enter");
-    let place = if label.trim().is_empty() { "the text box".to_string() } else { format!("\u{201c}{}\u{201d}", label.trim()) };
+    let place = if label.trim().is_empty() { crate::i18n::tr("the text box").to_string() } else { format!("\u{201c}{}\u{201d}", label.trim()) };
     if (enter || key == "space") && mods.is_empty() && !text_entry(role) && risky_click(label) {
-        return Some(format!("Press \u{201c}{}\u{201d}", label.trim()));
+        return Some(crate::i18n::trf("Press \u{201c}{}\u{201d}", &[&(label.trim())]));
     }
     if !enter {
         return None;
     }
     match mods.as_str() {
-        "" if return_sends(role, label, app) => Some(format!("Press Return to send what is in {place}")),
-        "cmd" | "ctrl" if text_entry(role) && role != "AXSearchField" && !words(label).iter().any(|x| LOOKUP_FIELD_WORDS.contains(&x.as_str())) => {
-            Some(format!("Press {} to send what is in {place}", if mods == "cmd" { "\u{2318}Return" } else { "Ctrl+Return" }))
+        "" if return_sends(role, label, app) => Some(crate::i18n::trf("Press Return to send what is in {}", &[&place])),
+        "cmd" | "ctrl" if text_entry(role) && role != "AXSearchField" && !words(label).iter().any(|x| LOOKUP_FIELD_WORDS.contains(&x.as_str())) && !cjk_word(label, LOOKUP_FIELD_CJK) => {
+            Some(crate::i18n::trf("Press {} to send what is in {}", &[&(if mods == "cmd" { "\u{2318}Return" } else { "Ctrl+Return" }), &place]))
         }
         _ => None,
     }
@@ -196,6 +224,9 @@ pub fn send_key(combo: &str, role: &str, label: &str, app: Option<&str>) -> Opti
 
 /// Whether clicking something named `target` can't be undone.
 pub fn risky_click(target: &str) -> bool {
+    if cjk_word(target, RISKY_CLICK_CJK) {
+        return true;
+    }
     let words: Vec<String> = target
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -412,7 +443,7 @@ pub fn check(p: &Planned) -> Verdict {
             }
             for (pat, why) in REVIEW_TEXT {
                 if lower.contains(pat) {
-                    return Verdict::Review((*why).to_string());
+                    return Verdict::Review(crate::i18n::tr(why).to_string());
                 }
             }
         }
@@ -420,14 +451,14 @@ pub fn check(p: &Planned) -> Verdict {
             let n = normalise_combo(combo);
             for (pat, why) in REVIEW_KEYS {
                 if normalise_combo(pat) == n {
-                    return Verdict::Review((*why).to_string());
+                    return Verdict::Review(crate::i18n::tr(why).to_string());
                 }
             }
         }
         Action::Click { target: Some(t), .. } if !p.sensitive && risky_click(t) => {
             // The model didn't flag it, but the name says it can't be undone.
             log::info!("guard: \u{201c}{t}\u{201d} sends, deletes or pays: confirm first");
-            return Verdict::Confirm(format!("Click \u{201c}{t}\u{201d}"));
+            return Verdict::Confirm(crate::i18n::trf("Click \u{201c}{}\u{201d}", &[&t]));
         }
         Action::OpenUrl { url, .. } => {
             let l = url.trim().to_lowercase();
@@ -593,7 +624,7 @@ mod tests {
         }
         assert!(is_terminal("KITTY"));
         assert!(is_terminal(" org.gnome.Ptyxis "));
-        for n in ["firefox", "Code", "org.gnome.Nautilus", "Google Chrome", "Open Skydive", "", "terminal-ish"] {
+        for n in ["firefox", "Code", "org.gnome.Nautilus", "Google Chrome", "Varvis", "", "terminal-ish"] {
             assert!(!is_terminal(n), "{n}");
         }
     }
@@ -822,5 +853,19 @@ mod tests {
         assert!(terminal_runs(&Action::Key { combo: "ctrl+m".into() }));
         assert!(terminal_runs(&Action::Key { combo: "ctrl+o".into() }));
         assert_eq!(line.enter(), "ls");
+    }
+
+    #[test]
+    fn chinese_labels_are_held_like_english_ones() {
+        for t in ["傳送", "傳送訊息", "立即購買", "永久刪除", "確認付款", "发布", "刪除…", "送信する"] {
+            assert!(risky_click(t), "{t}");
+        }
+        for t in ["已傳送", "最近刪除", "搜尋", "取消", "設定", "回覆", "下一步", "新增郵件"] {
+            assert!(!risky_click(t), "{t}");
+        }
+        assert!(submits_typed("回覆") && !submits_typed("儲存"));
+        assert!(return_sends("AXTextArea", "輸入訊息", None));
+        assert!(!return_sends("AXTextField", "搜尋訊息", None));
+        assert!(sensitive_field("信用卡卡號", false).is_some() && sensitive_field("姓名", false).is_none());
     }
 }

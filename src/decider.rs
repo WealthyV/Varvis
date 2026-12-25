@@ -121,7 +121,7 @@ pub fn as_check(
         Decision::Found((l, t, r, b)) => Element {
             role: "AXFound".into(),
             label: target.to_string(),
-            frame: (l * display.0, t * display.1, (r - l) * display.0, (b - t) * display.1),
+            frame: (crate::screens::origin().0 + l * display.0, crate::screens::origin().1 + t * display.1, (r - l) * display.0, (b - t) * display.1),
         },
     };
     if e.contains(aim) { Check::Hit(e) } else { Check::Moved { to: e, from: under } }
@@ -868,7 +868,7 @@ mod tests {
         assert_eq!(b["questions"]["addressed"]["type"], "noul");
         assert_eq!(b["state"]["heard"], "yeah I'll call you back");
         assert!(b.get("assets").is_none());
-        let cfg = DeciderConfig { api_key_env: "OPEN_SKYDIVE_TEST_NO_SUCH_KEY".into(), ..Default::default() };
+        let cfg = DeciderConfig { api_key_env: "VARVIS_TEST_NO_SUCH_KEY".into(), ..Default::default() };
         assert_eq!(addressed(&cfg, "hi"), None);
     }
 
@@ -893,7 +893,7 @@ mod tests {
 
     #[test]
     fn without_a_key_nothing_is_asked() {
-        let cfg = DeciderConfig { api_key_env: "OPEN_SKYDIVE_TEST_NO_SUCH_KEY".into(), ..Default::default() };
+        let cfg = DeciderConfig { api_key_env: "VARVIS_TEST_NO_SUCH_KEY".into(), ..Default::default() };
         let e = el("AXButton", "Close", 0.0, 0.0, 10.0, 10.0);
         assert_eq!(choose(&cfg, "", "Close", (0.0, 0.0), None, &[e], Some(b"jpg")), None);
         assert_eq!(finished(&cfg, "", "done", b"jpg", None), None);
@@ -991,7 +991,7 @@ mod tests {
     #[ignore]
     fn jev_done_probe() {
         let cfg = DeciderConfig::default();
-        let _ = env_logger::builder().is_test(true).filter_module("open_skydive", log::LevelFilter::Info).try_init();
+        let _ = env_logger::builder().is_test(true).filter_module("varvis", log::LevelFilter::Info).try_init();
         let after = std::fs::read(std::env::var("PROBE_AFTER").expect("PROBE_AFTER")).expect("after");
         let before = std::env::var("PROBE_BEFORE").ok().map(|p| std::fs::read(p).expect("before"));
         let request = std::env::var("PROBE_REQUEST").unwrap_or_default();
@@ -1011,7 +1011,7 @@ mod tests {
     #[ignore]
     fn jev_box_probe() {
         let cfg = DeciderConfig { min_confidence: 0.0, ..Default::default() };
-        let _ = env_logger::builder().is_test(true).filter_module("open_skydive", log::LevelFilter::Info).try_init();
+        let _ = env_logger::builder().is_test(true).filter_module("varvis", log::LevelFilter::Info).try_init();
         let jpeg = std::fs::read(std::env::var("PROBE_FRAME").expect("PROBE_FRAME")).expect("frame");
         let target = std::env::var("PROBE_TARGET").unwrap_or_else(|_| "Like".into());
         let t = Instant::now();

@@ -1,6 +1,6 @@
 # Your Mac on your phone
 
-Open Skydive serves a page for your phone. Open it from anywhere and you get:
+Varvis serves a page for your phone. Open it from anywhere and you get:
 
 - **Your Mac's screen, live.** Tap it for full screen, then pinch or double-tap to zoom in and read.
 - **A live call with the agent.** Talk through the phone's microphone and hear the agent through its speaker, with captions. It sees the screen and acts while you talk.
@@ -14,7 +14,7 @@ It is one web page and needs no app: add it to your Home Screen and it opens lik
 ## Set it up (once)
 
 1. **Install [Tailscale](https://tailscale.com/download) on the Mac and on the phone**, and sign in to the same account on both. Tailscale is a private network between your own devices. It works from anywhere, not only on your Wi-Fi, and it gives the page the HTTPS link that phones require before they allow the microphone.
-2. **In Open Skydive, open Settings › Phone** and turn on *Show this Mac's screen on my phone, with a live call*. Click **Save**.
+2. **In Varvis, open Settings › Phone** and turn on *Show this Mac's screen on my phone, with a live call*. Click **Save**.
 3. **Once, in Terminal:**
 
    ```sh
@@ -110,7 +110,7 @@ To send tasks through a chat app instead of the page, turn on *Take tasks from m
 | "This phone uses another Tailscale account" | Switch the Tailscale app on the phone to the Mac's account, or use the key link. |
 | "This link needs its key" | The key is missing, wrong or old. Click **Save** in Settings, then scan the QR code again. |
 | "Server can't be found" | The phone isn't on your tailnet: open Tailscale on the phone and turn it on. |
-| 502 Bad Gateway | The phone page is off in Settings, or Open Skydive isn't running. |
+| 502 Bad Gateway | The phone page is off in Settings, or Varvis isn't running. |
 | The link in Settings starts with `http://127.0.0.1` | Tailscale isn't answering. Start it; the link switches to the Tailscale one within 15 s. |
 | "The call needs the HTTPS link" | You opened the local link. Use the `https://…ts.net` one. |
 | *Open on another page or phone* | Another page took over (the newest one wins). Tap **Use here** to take it back, or close this page. |
@@ -122,8 +122,8 @@ To send tasks through a chat app instead of the page, turn on *Take tasks from m
 **The log.** The app writes a log when started with its output redirected:
 
 ```sh
-open -a "Open Skydive" --stdout ~/Library/Logs/OpenSkydive/open-skydive.log \
-  --stderr ~/Library/Logs/OpenSkydive/open-skydive.log --env RUST_LOG=open_skydive=info
+open -a "Varvis" --stdout ~/Library/Logs/Varvis/varvis.log \
+  --stderr ~/Library/Logs/Varvis/varvis.log --env RUST_LOG=varvis=info
 ```
 
 Lines worth looking for:
@@ -136,8 +136,8 @@ Lines worth looking for:
 
 Two test aids help with displays:
 
-- `open-skydive --display-probe [SECONDS]` prints the lid state, the displays and what a capture returns every 2 s (close the lid while it runs).
-- `open-skydive --takeover-probe [DIR]` hands the desktop to a virtual display with the lid open, then back, and saves what capture saw in `DIR`. Run it through the app (`open -a "Open Skydive" --args --takeover-probe DIR`) so it has the Screen Recording permission.
+- `varvis --display-probe [SECONDS]` prints the lid state, the displays and what a capture returns every 2 s (close the lid while it runs).
+- `varvis --takeover-probe [DIR]` hands the desktop to a virtual display with the lid open, then back, and saves what capture saw in `DIR`. Run it through the app (`open -a "Varvis" --args --takeover-probe DIR`) so it has the Screen Recording permission.
 
 ## How it works
 

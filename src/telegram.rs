@@ -1,4 +1,4 @@
-//! Telegram: give Open Skydive tasks from your phone, from anywhere.
+//! Telegram: give Varvis tasks from your phone, from anywhere.
 //!
 //! With a bot token from @BotFather in Settings → Phone, the app asks
 //! Telegram for new messages (outbound HTTPS only: no open port, no shared
@@ -326,7 +326,7 @@ fn receive(shared: Arc<Shared>, agent: Sender<AgentCmd>, feed: Arc<LiveFeed>) {
             s.paired = None;
             s.code = new_code();
             s.wrong = 0;
-            shared.push_feed(FeedKind::System, "Telegram: phone unpaired");
+            shared.push_feed(FeedKind::System, crate::i18n::tr("Telegram: phone unpaired"));
         }
         publish(&shared, s);
         let poll = json!({"offset": s.offset, "timeout": POLL, "allowed_updates": ["message", "callback_query"]});
@@ -414,7 +414,7 @@ fn handle(shared: &Shared, agent: &Sender<AgentCmd>, feed: &LiveFeed, s: &mut Se
                         log::warn!("telegram: {e:#}");
                     }
                 }
-                None => reply("I couldn't take a screenshot (is Screen Recording on for Open Skydive?)."),
+                None => reply("I couldn't take a screenshot (is Screen Recording on for Varvis?)."),
             },
             "status" => reply(&status_line(shared)),
             "new" => {
@@ -449,7 +449,7 @@ fn handle(shared: &Shared, agent: &Sender<AgentCmd>, feed: &LiveFeed, s: &mut Se
     } else {
         text
     };
-    if shared.live.load(SeqCst) {
+    if shared.on_call() {
         reply("There's a live call going on at the Mac. Try again when it ends.");
         return;
     }
@@ -472,7 +472,7 @@ fn pair(shared: &Shared, s: &mut Session, chat: i64, msg: &Value, text: &str) {
     };
     let given = typed_code(text);
     if given.is_empty() {
-        reply("Hi! Type the code shown in Open Skydive → Settings → Phone to connect this chat to your Mac.");
+        reply("Hi! Type the code shown in Varvis → Settings → Phone to connect this chat to your Mac.");
         return;
     }
     if given != s.code {
@@ -483,7 +483,7 @@ fn pair(shared: &Shared, s: &mut Session, chat: i64, msg: &Value, text: &str) {
             s.wrong = 0;
             reply("That's not the code. Too many tries: Settings shows a new one now.");
         } else {
-            reply("That's not the code. Check Open Skydive → Settings → Phone.");
+            reply("That's not the code. Check Varvis → Settings → Phone.");
         }
         return;
     }
@@ -497,7 +497,7 @@ fn pair(shared: &Shared, s: &mut Session, chat: i64, msg: &Value, text: &str) {
         Ok(()) => {
             log::info!("telegram: paired");
             s.paired = Some((chat, who.clone()));
-            shared.push_feed(FeedKind::System, format!("Telegram: paired with {who}"));
+            shared.push_feed(FeedKind::System, crate::i18n::trf("Telegram: paired with {}", &[&who]));
             reply(&format!("Connected to your Mac.\n\n{HELP}"));
         }
         Err(e) => reply(&format!("I couldn't save the pairing: {e:#}")),
@@ -514,7 +514,7 @@ fn status_line(shared: &Shared) -> String {
         Status::Review(r) => format!("Waiting for your review: {}", r.description),
         Status::Paused => "Paused: someone is using the mouse at the Mac.".to_string(),
     };
-    if shared.live.load(SeqCst) { format!("{what} (a live call is on at the Mac)") } else { what }
+    if shared.on_call() { format!("{what} (a live call is on at the Mac)") } else { what }
 }
 
 /// Telegram voice notes are Ogg/Opus: decode to 16 kHz mono with ffmpeg.
@@ -537,7 +537,7 @@ fn ffmpeg() -> Option<PathBuf> {
 
 fn decode_audio(bytes: &[u8], rate: u32) -> Result<Vec<f32>> {
     let ff = ffmpeg().ok_or_else(|| anyhow!("ffmpeg isn't installed (brew install ffmpeg)"))?;
-    let tmp = std::env::temp_dir().join(format!("open-skydive-voice-{}-{}.oga", std::process::id(), now_unix()));
+    let tmp = std::env::temp_dir().join(format!("varvis-voice-{}-{}.oga", std::process::id(), now_unix()));
     std::fs::write(&tmp, bytes)?;
     let out = std::process::Command::new(ff)
         .args(["-v", "error", "-i"])

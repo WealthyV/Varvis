@@ -1,13 +1,13 @@
 //! Task benchmark: does the agent finish multi-step tasks, how many actions
 //! does it take, and how long? Plan item A1.
 //!
-//! * `open-skydive --bench-tasks [--only a,b] [--repeat N] [--timeout S]
+//! * `varvis --bench-tasks [--only a,b] [--repeat N] [--timeout S]
 //!   [--max-turns N]` runs each task: it opens a small test window for it,
 //!   gives the agent the task in words, approves any pause for your OK, and
 //!   when the agent is done reads from the window whether the task was done
 //!   right. It prints a table and saves the results as JSON under
 //!   `<data dir>/bench/tasks-<timestamp>.json`.
-//! * `open-skydive --task-window <ID> --state <FILE>` opens one test window;
+//! * `varvis --task-window <ID> --state <FILE>` opens one test window;
 //!   the window writes what was done, and whether that passes, to FILE.
 //!
 //! The model and its settings come from the usual config. Each run keeps
@@ -149,10 +149,10 @@ fn bench_tasks(o: Opts) -> Result<()> {
     // transcripts (its data folder), to see why a task failed.
     let shots = results_dir.join(format!("tasks-{}", started.format("%Y%m%d-%H%M%S")));
     std::fs::create_dir_all(&shots)?;
-    let scratch = std::env::temp_dir().join(format!("open-skydive-bench-{}", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("varvis-bench-{}", std::process::id()));
     std::fs::create_dir_all(&scratch)?;
     // SAFETY: no other thread runs yet; everything after reads the new value.
-    unsafe { std::env::set_var("OPEN_SKYDIVE_DATA_DIR", shots.join("data")) };
+    unsafe { std::env::set_var("VARVIS_DATA_DIR", shots.join("data")) };
 
     let mut cfg = Config::load()?;
     cfg.behavior.max_turns = o.max_turns;
@@ -716,7 +716,7 @@ fn run_window(id: &str, state: PathBuf, at: Option<(f32, f32)>) -> Result<()> {
     }
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(TITLE)
-        .with_app_id("open-skydive-task-bench")
+        .with_app_id("varvis-task-bench")
         .with_inner_size(vec2(WIN_W, WIN_H))
         .with_resizable(false)
         .with_always_on_top()

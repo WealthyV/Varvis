@@ -164,10 +164,15 @@ pub fn score(label: &str, target: &[String]) -> u32 {
     if lw.is_empty() {
         return 0;
     }
+    // Chinese and Japanese put no spaces between words: "12月28日" is in
+    // "2026年12月28日", and "12月" is not short for it.
+    let within = |t: &String| cjk(t) && t.chars().count() >= 2 && lw.iter().any(|w| w != t && w.contains(t.as_str()));
     let has = |t: &String| {
         lw.iter().any(|w| {
-            w == t || (t.len() >= 4 && w.starts_with(t.as_str())) || (w.len() >= 4 && t.starts_with(w.as_str()))
-        })
+            w == t
+                || (t.len() >= 4 && w.starts_with(t.as_str()))
+                || (w.len() >= 4 && !cjk(t) && t.starts_with(w.as_str()))
+        }) || within(t)
     };
     let found = target.iter().filter(|t| has(t)).count();
     if found < target.len() {
@@ -183,7 +188,12 @@ pub fn score(label: &str, target: &[String]) -> u32 {
     if extra > 4 {
         return 0;
     }
-    EXACT - extra
+    let part = target.iter().any(|t| within(t) && !lw.contains(t)) as u32;
+    EXACT - extra - part
+}
+
+fn cjk(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}'))
 }
 
 /// The score of a label that is exactly the target's words.
@@ -267,7 +277,7 @@ pub fn decide(p: (f64, f64), target: &str, under: Option<Element>, nearby: &[Ele
         .iter()
         .filter(|e| clickable(e) && e.frame.2 >= 4.0 && e.frame.3 >= 4.0)
         // Hidden copies sit off screen (negative or far-out positions).
-        .filter(|e| e.frame.0 + e.frame.2 > 0.0 && e.frame.1 + e.frame.3 > 0.0 && e.frame.0 < 20000.0 && e.frame.1 < 20000.0)
+        .filter(|e| !far_out(e))
         .filter(|e| helpers_ok || !hidden_helper(&e.label))
         .map(|e| (label_score(&e.role, &e.label, &tw), dist(e), e))
         .filter(|(s, _, _)| *s > 0)
@@ -301,6 +311,14 @@ pub fn decide(p: (f64, f64), target: &str, under: Option<Element>, nearby: &[Ele
     }
 }
 
+/// Hidden copies sit off the display that is worked on, far to the left or
+/// above it. A display above the main one has negative points of its own.
+fn far_out(e: &Element) -> bool {
+    let (ox, oy) = crate::screens::origin();
+    let (x, y, w, h) = (e.frame.0 - ox, e.frame.1 - oy, e.frame.2, e.frame.3);
+    x + w <= 0.0 || y + h <= 0.0 || x >= 20000.0 || y >= 20000.0
+}
+
 /// Whether an element's centre is on the main display (`size` in points,
 /// origin top-left). Only that display is captured and controlled, so an
 /// element named like the target but on another display is not the one
@@ -318,7 +336,7 @@ pub fn best_named(target: &str, elements: &[Element]) -> (bool, Vec<Element>) {
     let scored: Vec<(u32, &Element)> = elements
         .iter()
         .filter(|e| clickable(e) && e.frame.2 >= 4.0 && e.frame.3 >= 4.0)
-        .filter(|e| e.frame.0 + e.frame.2 > 0.0 && e.frame.1 + e.frame.3 > 0.0 && e.frame.0 < 20000.0 && e.frame.1 < 20000.0)
+        .filter(|e| !far_out(e))
         .filter(|e| helpers_ok || !hidden_helper(&e.label))
         .map(|e| (label_score(&e.role, &e.label, &tw), e))
         .filter(|(s, _)| *s > 0)
@@ -418,7 +436,8 @@ pub fn ordinal(target: &str) -> Option<(i32, String)> {
 }
 
 pub fn on_display(e: &Element, size: (f64, f64)) -> bool {
-    let (x, y) = e.center();
+    let (origin, c) = (crate::screens::origin(), e.center());
+    let (x, y) = (c.0 - origin.0, c.1 - origin.1);
     (0.0..size.0).contains(&x) && (0.0..size.1).contains(&y)
 }
 
@@ -476,6 +495,24 @@ mod mac;
 #[cfg(target_os = "macos")]
 pub fn element_at(x: f64, y: f64) -> Option<Element> {
     tree::element_at(&mac::Mac, x, y)
+}
+/// The app whose window is at a point on the desktop.
+#[cfg(target_os = "macos")]
+pub fn app_at(p: (f64, f64)) -> Option<String> {
+    mac::pid_at(p.0, p.1).and_then(crate::apps::by_pid)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn app_at(_: (f64, f64)) -> Option<String> {
+    None
+}
+/// Where the front app's window is on the desktop.
+#[cfg(target_os = "macos")]
+pub fn front_frame() -> Option<(f64, f64, f64, f64)> {
+    mac::front_frame()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn front_frame() -> Option<(f64, f64, f64, f64)> {
+    None
 }
 #[cfg(target_os = "macos")]
 pub fn controls_near(p: (f64, f64), radius: f64) -> Vec<Element> {
@@ -1081,5 +1118,15 @@ mod tests {
         let b = el("AXButton", "Reply", 200.0, 100.0, 40.0, 20.0);
         let c = decide((205.0, 140.0), "Reply", None, &[a, b.clone()]);
         assert_eq!(c, Check::Moved { to: b, from: None });
+    }
+
+    #[test]
+    fn names_without_spaces_match_by_what_is_in_them() {
+        let of = |label: &str, target: &str| score(label, &target_words(target));
+        let day = "2026年12月28日 星期一 , 8278 新台幣";
+        assert!(of(day, "12月28日") > 0 && of(day, "2026年12月28日") > of(day, "12月28日"));
+        assert_eq!(of("12月", "12月28日"), 0, "the month is not the day");
+        assert!(of("東京", "東京") > of("日本東京都", "東京"), "the whole name wins");
+        assert_eq!(of("下一頁", "下一個月"), 0);
     }
 }
